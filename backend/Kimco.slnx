@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Kimco.Api/Kimco.Api.csproj" />
+    <Project Path="src/Kimco.Domain/Kimco.Domain.csproj" />
+    <Project Path="src/Kimco.Infrastructure/Kimco.Infrastructure.csproj" />
+  </Folder>
+</Solution>

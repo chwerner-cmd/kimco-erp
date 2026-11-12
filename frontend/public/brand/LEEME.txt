@@ -1,0 +1,10 @@
+Logo oficial de KIMCO usado por el sistema.
+
+Guarda aquí los archivos con estos nombres exactos (PNG con fondo transparente):
+
+  kimco-logo.png        Logo completo para fondos claros (pantalla de ingreso, cotizaciones impresas).
+  kimco-logo-dark.png   Versión para fondos oscuros: la "K", el neumático y el texto KIMCO en blanco
+                        con los detalles naranjas (menú lateral y barra de la app de terreno).
+
+Mientras no estén, el sistema muestra el nombre KIMCO en negro y naranja.
+Después de agregarlos, genera un paquete nuevo (deploy\1-generar-paquete.ps1) y actualiza el servidor.

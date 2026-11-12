@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kimco · Contacto (ejemplo de sitio existente)</title>
+  <!--
+    Simula la página de contacto actual del sitio de Kimco (HTML propio).
+    El formulario NO se rehízo: solo se agregaron 2 atributos al <form> y 1 línea <script>.
+    Las líneas marcadas con  ← CRM  son los únicos cambios.
+  -->
+  <style>
+    body { font-family: Georgia, serif; margin: 0; background: #fafafa; color: #222; }
+    header { background: #1b2a4a; color: #fff; padding: 18px 24px; font-size: 22px; letter-spacing: .05em; }
+    main { max-width: 640px; margin: 32px auto; padding: 0 16px; }
+    .row { display: flex; gap: 12px; }
+    .row > p { flex: 1; }
+    label { display: block; font-size: 14px; margin-bottom: 4px; }
+    input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #bbb; font: inherit; }
+    textarea { min-height: 110px; }
+    button { background: #c8102e; color: #fff; border: 0; padding: 10px 26px; font: inherit; cursor: pointer; }
+    @media (max-width: 560px) { .row { flex-direction: column; gap: 0; } }
+  </style>
+</head>
+<body>
+  <header>KIMCO</header>
+  <main>
+    <h1>Contáctenos</h1>
+    <!-- ← CRM: se agregaron data-kimco-crm y data-kimco-key al formulario existente -->
+    <form id="contacto" action="#" method="post" data-kimco-crm data-kimco-key="dev-web-leads-key">
+      <div class="row">
+        <p><label for="nombre">Nombre *</label><input id="nombre" name="nombre" required></p>
+        <p><label for="apellido">Apellido</label><input id="apellido" name="apellido"></p>
+      </div>
+      <div class="row">
+        <p><label for="correo">Correo electrónico *</label><input id="correo" name="correo" type="email" required></p>
+        <p><label for="telefono">Teléfono</label><input id="telefono" name="telefono"></p>
+      </div>
+      <p><label for="empresa">Empresa</label><input id="empresa" name="empresa"></p>
+      <div class="row">
+        <p><label for="producto">Producto de interés</label>
+          <select id="producto" name="producto">
+            <option value="">Seleccione…</option>
+            <option>Línea industrial</option>
+            <option>Línea construcción</option>
+            <option>Servicio técnico</option>
+          </select></p>
+        <p><label for="region">Región</label><input id="region" name="region"></p>
+      </div>
+      <p><label for="mensaje">Mensaje *</label><textarea id="mensaje" name="mensaje" required></textarea></p>
+      <button type="submit">Enviar</button>
+    </form>
+  </main>
+
+  <!-- En producción: https://api.kimco.cl/web/kimco-crm.js -->
+  <script src="http://localhost:5299/web/kimco-crm.js" defer></script>  <!-- ← CRM -->
+</body>
+</html>

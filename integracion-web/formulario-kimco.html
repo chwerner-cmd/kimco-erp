@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contacto · Kimco</title>
+  <!--
+    Formulario de contacto del sitio Kimco conectado al CRM.
+    Para integrarlo en el sitio, copia: el bloque <style>, el <form> y el <script>.
+    Cambia solo las dos constantes de CONFIG (o los atributos data-* del <form>):
+      - data-api:  URL del endpoint (la muestra el CRM en Configuración › Formulario web)
+      - data-key:  clave del sitio (misma pantalla)
+    Sin JavaScript también funciona: el navegador envía el formulario por POST y el CRM
+    redirige a la página de gracias configurada.
+  -->
+  <style>
+    .kimco-form { --kf-brand: #2554e0; --kf-border: #cdd5df; --kf-text: #0f172a; --kf-muted: #64748b;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--kf-text);
+      max-width: 560px; margin: 32px auto; padding: 0 16px; }
+    .kimco-form h2 { margin: 0 0 4px; font-size: 24px; }
+    .kimco-form p.kf-lead { margin: 0 0 20px; color: var(--kf-muted); }
+    .kimco-form .kf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .kimco-form .kf-full { grid-column: 1 / -1; }
+    .kimco-form label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
+    .kimco-form input, .kimco-form textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; font: inherit;
+      border: 1px solid var(--kf-border); border-radius: 8px; background: #fff; color: inherit; }
+    .kimco-form input:focus, .kimco-form textarea:focus { outline: none; border-color: var(--kf-brand); box-shadow: 0 0 0 3px rgba(37, 84, 224, .2); }
+    .kimco-form textarea { min-height: 120px; resize: vertical; }
+    .kimco-form .kf-req { color: #b91c1c; }
+    .kimco-form .kf-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    .kimco-form button { margin-top: 18px; width: 100%; padding: 12px; border: 0; border-radius: 8px; font: inherit; font-weight: 600;
+      background: var(--kf-brand); color: #fff; cursor: pointer; }
+    .kimco-form button:disabled { opacity: .6; cursor: wait; }
+    .kimco-form .kf-msg { margin-top: 14px; padding: 12px 14px; border-radius: 8px; font-size: 14px; display: none; }
+    .kimco-form .kf-msg.ok { display: block; background: #dcfce7; color: #15803d; }
+    .kimco-form .kf-msg.err { display: block; background: #fee2e2; color: #b91c1c; }
+    .kimco-form .kf-note { font-size: 12px; color: var(--kf-muted); margin-top: 10px; }
+    @media (max-width: 560px) { .kimco-form .kf-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<form class="kimco-form" id="kimco-contact-form" method="post" novalidate
+      action="http://localhost:5299/api/public/leads"
+      data-api="http://localhost:5299/api/public/leads"
+      data-key="dev-web-leads-key">
+  <h2>Conversemos</h2>
+  <p class="kf-lead">Déjanos tus datos y un ejecutivo de Kimco te contactará a la brevedad.</p>
+
+  <!-- Clave del sitio para envíos sin JavaScript -->
+  <input type="hidden" name="_key" value="dev-web-leads-key">
+  <input type="hidden" name="page" value="">
+  <input type="hidden" name="utmSource" value="">
+  <input type="hidden" name="utmMedium" value="">
+  <input type="hidden" name="utmCampaign" value="">
+
+  <div class="kf-grid">
+    <div>
+      <label for="kf-name">Nombre <span class="kf-req">*</span></label>
+      <input id="kf-name" name="name" autocomplete="name" required maxlength="120">
+    </div>
+    <div>
+      <label for="kf-company">Empresa</label>
+      <input id="kf-company" name="company" autocomplete="organization" maxlength="160">
+    </div>
+    <div>
+      <label for="kf-email">Correo</label>
+      <input id="kf-email" name="email" type="email" autocomplete="email" maxlength="160">
+    </div>
+    <div>
+      <label for="kf-phone">Teléfono</label>
+      <input id="kf-phone" name="phone" type="tel" autocomplete="tel" maxlength="40" placeholder="+56 9 …">
+    </div>
+    <div class="kf-full">
+      <label for="kf-subject">Asunto</label>
+      <input id="kf-subject" name="subject" maxlength="200" placeholder="Ej: Cotización">
+    </div>
+    <div class="kf-full">
+      <label for="kf-message">Mensaje <span class="kf-req">*</span></label>
+      <textarea id="kf-message" name="message" required maxlength="4000" placeholder="¿En qué podemos ayudarte?"></textarea>
+    </div>
+  </div>
+
+  <!-- Trampa anti-spam: invisible para personas, los bots la completan -->
+  <div class="kf-hp" aria-hidden="true">
+    <label for="kf-website">No completar</label>
+    <input id="kf-website" name="website" tabindex="-1" autocomplete="off">
+  </div>
+
+  <button type="submit">Enviar mensaje</button>
+  <div class="kf-msg" role="status" aria-live="polite"></div>
+  <p class="kf-note">Usaremos tus datos solo para responder tu consulta.</p>
+</form>
+
+<script>
+(function () {
+  var form = document.getElementById('kimco-contact-form');
+  if (!form || !window.fetch) return; // sin JS/fetch: el envío HTML normal sigue funcionando
+
+  var msg = form.querySelector('.kf-msg');
+  var btn = form.querySelector('button[type=submit]');
+  var qs = new URLSearchParams(location.search);
+
+  // Origen de la visita, para saber qué campañas generan contactos.
+  form.page.value = location.pathname;
+  form.utmSource.value = qs.get('utm_source') || '';
+  form.utmMedium.value = qs.get('utm_medium') || '';
+  form.utmCampaign.value = qs.get('utm_campaign') || '';
+
+  function show(kind, text) { msg.className = 'kf-msg ' + kind; msg.textContent = text; }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var data = Object.fromEntries(new FormData(form));
+    if (!data.name.trim()) return show('err', 'Ingresa tu nombre.');
+    if (!data.email.trim() && !data.phone.trim()) return show('err', 'Indica un correo o un teléfono para contactarte.');
+    if (!data.message.trim()) return show('err', 'Cuéntanos en qué podemos ayudarte.');
+    delete data._key;
+
+    btn.disabled = true;
+    btn.textContent = 'Enviando…';
+    fetch(form.dataset.api, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': form.dataset.key },
+      body: JSON.stringify(data)
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          if (r.ok) {
+            form.reset();
+            show('ok', body.message || '¡Gracias! Recibimos tu mensaje.');
+          } else if (r.status === 429) {
+            show('err', 'Recibimos muchos envíos. Intenta nuevamente en unos minutos.');
+          } else {
+            var first = body.errors && Object.values(body.errors)[0];
+            show('err', (first && first[0]) || 'No pudimos enviar tu mensaje. Escríbenos a contacto@kimco.cl.');
+          }
+        });
+      })
+      .catch(function () { show('err', 'Sin conexión. Revisa tu internet e intenta nuevamente.'); })
+      .finally(function () { btn.disabled = false; btn.textContent = 'Enviar mensaje'; });
+  });
+})();
+</script>
+</body>
+</html>
