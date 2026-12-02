@@ -59,6 +59,8 @@ public class WorkController(KimcoDbContext db, FileStorage storage, FileUrlSigne
             workClose = new FieldWorkCloseDto(doneAt, by, q.WorkNotes,
                 q.Materials.OrderBy(m => m.SortOrder).Select(m => new QuoteMaterialDto(m.Id, m.Description, m.Quantity, m.Unit)).ToList());
         }
+        var batches = (await BatchesController.BatchesOf(db, id, q.Lines)).Select(b => new FieldBatchDto(b.Id, b.Number, b.DoneAt, b.Wheels,
+            b.Notes, b.Lines.Select(l => new FieldBatchLineDto(l.QuoteLineId, l.Quantity)).ToList(), b.Materials, b.InvoiceId is not null)).ToList();
         var materialNames = await db.Products.AsNoTracking().Where(p => p.IsActive && !p.CountsWheels).OrderBy(p => p.Name)
             .Select(p => p.Name).ToListAsync();
 
@@ -71,7 +73,7 @@ public class WorkController(KimcoDbContext db, FileStorage storage, FileUrlSigne
             products.OrderByDescending(p => quoteProductIds.Contains(p.Id)).ThenBy(p => p.Name).Select(p => p.ToDto()).ToList(),
             appointments,
             q.Lines.OrderBy(l => l.SortOrder).Select(l => new WorkLineDto(l.Id, l.Description, l.Quantity, l.Unit, l.Wheels, l.FinalQuantity)).ToList(),
-            workClose, materialNames);
+            workClose, materialNames, batches);
     }
 
     // ---------- Wheels ----------
@@ -136,8 +138,18 @@ public class WorkController(KimcoDbContext db, FileStorage storage, FileUrlSigne
         var q = await OpenQuote(id);
         if (q.Error is not null) return q.Error;
         if (SalesQueries.Outbound.Contains(req.Type) && q.Quote!.WorkDoneAt is null)
-            return Problem(statusCode: 409,
-                title: "Antes de entregar, el taller debe cerrar el trabajo (cantidades finales y materiales) en el ERP.");
+        {
+            // Partial deliveries: only the tires of the batches (avances) closed so far can go back.
+            var batches = await db.WorkBatches.Where(b => b.QuoteId == id).Select(b => b.Wheels).ToListAsync();
+            if (batches.Count == 0)
+                return Problem(statusCode: 409,
+                    title: "Antes de entregar, el taller debe cerrar el trabajo o registrar un avance parcial con lo terminado.");
+            var closed = batches.Sum();
+            var delivered = await BatchesController.DeliveredAsync(db, id);
+            if (closed > 0 && delivered + req.TireCount > closed)
+                return Problem(statusCode: 409, title: $"Los avances cerrados suman {closed} neumáticos y ya se entregaron {delivered}. "
+                    + "Registra un nuevo avance con lo terminado antes de entregar más.");
+        }
         if (SalesQueries.Outbound.Contains(req.Type))
         {
             // Never hand back more than Kimco holds: also stops a repeated delivery (double tap, retry after a timeout).
@@ -192,6 +204,8 @@ public class WorkController(KimcoDbContext db, FileStorage storage, FileUrlSigne
             string.Join(" · ", new[] { req.CounterpartName.Clean() is { } n ? $"Con {n}" : null, req.Notes.Clean() }.Where(s => s is not null)),
             ActivityType.Visit);
         await db.SaveChangesAsync();
+
+        if (SalesQueries.Outbound.Contains(req.Type)) await BatchesController.TryCompleteAsync(db, q.Quote, User.GetUserId());
 
         var saved = await db.TireMovements.AsNoTracking().WithDetails().FirstAsync(x => x.Id == m.Id);
         return saved.ToDto(signer);

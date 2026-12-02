@@ -39,7 +39,7 @@ public record ClientRefDto(Guid Id, string Name, string? TradeName, string? TaxI
 
 public record QuoteListItemDto(Guid Id, int Number, string Code, Guid ClientId, string ClientName, string? Title,
     QuoteStatus Status, DateTime IssueDate, DateTime? ValidUntil, decimal Total, int ExpectedWheels, int WheelsDone,
-    UserRefDto? Owner, string? InvoiceNumber, DateTime? NextAppointmentAt, JobStage? Stage = null);
+    UserRefDto? Owner, string? InvoiceNumber, DateTime? NextAppointmentAt, JobStage? Stage = null, int BatchCount = 0);
 
 public record QuoteLineDto(Guid Id, Guid? ProductId, string Description, decimal Quantity, ProductUnit Unit,
     decimal UnitPrice, decimal DiscountPercent, decimal LineTotal, int Wheels,
@@ -47,7 +47,20 @@ public record QuoteLineDto(Guid Id, Guid? ProductId, string Description, decimal
 
 /// <summary>An invoice of the job with what has been paid so far.</summary>
 public record InvoiceDto(Guid Id, string Number, DateTime Date, DateTime? DueDate, decimal Amount, decimal Paid, decimal Balance,
-    string? FileUrl, string? FileName, string? Notes, IReadOnlyList<PaymentDto> Payments);
+    string? FileUrl, string? FileName, string? Notes, IReadOnlyList<PaymentDto> Payments, Guid? BatchId = null, int? BatchNumber = null);
+
+/// <summary>A partial delivery (avance) as the ERP shows it: quantities, amounts and how it was billed.</summary>
+public record WorkBatchDto(Guid Id, int Number, DateTime DoneAt, UserRefDto? DoneBy, string? Notes, decimal Subtotal, decimal Tax,
+    decimal Total, int Wheels, int WheelRecords, IReadOnlyList<WorkBatchLineDto> Lines, IReadOnlyList<QuoteMaterialDto> Materials,
+    Guid? InvoiceId, string? InvoiceNumber);
+
+public record WorkBatchLineDto(Guid QuoteLineId, string Description, decimal Quantity, decimal LineTotal);
+
+/// <summary>A partial delivery as the field app sees it: quantities only, no prices.</summary>
+public record FieldBatchDto(Guid Id, int Number, DateTime DoneAt, int Wheels, string? Notes,
+    IReadOnlyList<FieldBatchLineDto> Lines, IReadOnlyList<QuoteMaterialDto> Materials, bool Invoiced);
+
+public record FieldBatchLineDto(Guid QuoteLineId, decimal Quantity);
 
 public record PaymentDto(Guid Id, Guid InvoiceId, DateTime Date, decimal Amount, PaymentMethod Method, string? Reference, string? Notes,
     UserRefDto? RegisteredBy);
@@ -68,7 +81,8 @@ public record CreatePaymentRequest(
 
 /// <summary>An invoice as the payments module lists it.</summary>
 public record InvoiceListItemDto(Guid Id, string Number, DateTime Date, DateTime? DueDate, decimal Amount, decimal Paid, decimal Balance,
-    string Status, Guid QuoteId, string QuoteCode, Guid ClientId, string ClientName, DateTime? LastPaymentAt, string? FileUrl);
+    string Status, Guid QuoteId, string QuoteCode, Guid ClientId, string ClientName, DateTime? LastPaymentAt, string? FileUrl,
+    int? BatchNumber = null);
 
 public record PaymentsOverviewDto(decimal Receivable, decimal Overdue, int OverdueCount, decimal CollectedThisMonth,
     IReadOnlyList<InvoiceListItemDto> Invoices);
@@ -89,7 +103,7 @@ public record QuoteDetailDto(Guid Id, int Number, string Code, ClientRefDto Clie
     IReadOnlyList<QuoteLineDto> Lines, IReadOnlyList<ActivityDto> Activities, IReadOnlyList<FollowUpDto> FollowUps,
     IReadOnlyList<AppointmentDto> Appointments,
     JobStage? Stage, string? StatusReason, AcceptanceDto? Acceptance, int TiresReceived, int TiresDelivered, WorkCloseDto? WorkClose,
-    IReadOnlyList<ExpenseDto> Expenses);
+    IReadOnlyList<ExpenseDto> Expenses, IReadOnlyList<WorkBatchDto> Batches);
 
 public record CloseWorkLineRequest(Guid LineId, [Range(0, 1_000_000)] decimal FinalQuantity);
 
@@ -127,7 +141,7 @@ public record PhotoDto(Guid Id, string Url, string FileName, DateTime CreatedAt)
 
 public record WheelRecordDto(Guid Id, Guid QuoteId, Guid? VehicleId, string? Plate, string? Position, string? TireBrand,
     string? TireSize, string? Serial, Guid? ProductId, string? ProductName, decimal? ProductQuantity, string? Notes,
-    DateTime WorkedAt, UserRefDto WorkedBy, IReadOnlyList<PhotoDto> Photos);
+    DateTime WorkedAt, UserRefDto WorkedBy, IReadOnlyList<PhotoDto> Photos, Guid? BatchId = null);
 
 public record SaveWheelRequest(
     Guid? VehicleId,
@@ -160,7 +174,8 @@ public record JobWorkDto(Guid QuoteId, string Code, QuoteStatus Status, ClientRe
     int ExpectedWheels, int WheelsDone, int TiresWithKimco, JobStage? Stage, FulfillmentMode? Fulfillment,
     IReadOnlyList<WheelRecordDto> Wheels, IReadOnlyList<MovementDto> Movements,
     IReadOnlyList<VehicleDto> Vehicles, IReadOnlyList<ProductDto> Products, IReadOnlyList<AppointmentDto> Appointments,
-    IReadOnlyList<WorkLineDto> Lines, FieldWorkCloseDto? WorkClose, IReadOnlyList<string> MaterialNames);
+    IReadOnlyList<WorkLineDto> Lines, FieldWorkCloseDto? WorkClose, IReadOnlyList<string> MaterialNames,
+    IReadOnlyList<FieldBatchDto> Batches);
 
 /// <summary>A quote line as the workshop sees it to close the job: quantities only, no prices.</summary>
 public record WorkLineDto(Guid Id, string Description, decimal Quantity, ProductUnit Unit, int Wheels, decimal? FinalQuantity);

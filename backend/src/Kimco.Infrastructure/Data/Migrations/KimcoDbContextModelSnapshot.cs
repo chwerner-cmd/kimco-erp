@@ -552,6 +552,9 @@ namespace Kimco.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("WorkBatchId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClientId");
@@ -559,6 +562,8 @@ namespace Kimco.Infrastructure.Data.Migrations
                     b.HasIndex("Number");
 
                     b.HasIndex("QuoteId");
+
+                    b.HasIndex("WorkBatchId");
 
                     b.ToTable("Invoices");
                 });
@@ -1161,6 +1166,9 @@ namespace Kimco.Infrastructure.Data.Migrations
                     b.Property<Guid?>("VehicleId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("WorkBatchId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime>("WorkedAt")
                         .HasColumnType("datetime2");
 
@@ -1179,9 +1187,123 @@ namespace Kimco.Infrastructure.Data.Migrations
 
                     b.HasIndex("VehicleId");
 
+                    b.HasIndex("WorkBatchId");
+
                     b.HasIndex("WorkedById");
 
                     b.ToTable("WheelRecords");
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatch", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DoneAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DoneById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("QuoteId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Subtotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("Tax")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Wheels")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuoteId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("WorkBatches");
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatchLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("LineTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("QuoteLineId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WorkBatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuoteLineId");
+
+                    b.HasIndex("WorkBatchId");
+
+                    b.ToTable("WorkBatchLines");
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatchMaterial", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("WorkBatchId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkBatchId");
+
+                    b.ToTable("WorkBatchMaterials");
                 });
 
             modelBuilder.Entity("Kimco.Domain.Users.Role", b =>
@@ -1416,7 +1538,14 @@ namespace Kimco.Infrastructure.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Kimco.Domain.Sales.WorkBatch", "WorkBatch")
+                        .WithMany()
+                        .HasForeignKey("WorkBatchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Quote");
+
+                    b.Navigation("WorkBatch");
                 });
 
             modelBuilder.Entity("Kimco.Domain.Sales.Payment", b =>
@@ -1549,6 +1678,10 @@ namespace Kimco.Infrastructure.Data.Migrations
                         .WithMany()
                         .HasForeignKey("VehicleId");
 
+                    b.HasOne("Kimco.Domain.Sales.WorkBatch", null)
+                        .WithMany()
+                        .HasForeignKey("WorkBatchId");
+
                     b.HasOne("Kimco.Domain.Users.User", "WorkedBy")
                         .WithMany()
                         .HasForeignKey("WorkedById")
@@ -1562,6 +1695,41 @@ namespace Kimco.Infrastructure.Data.Migrations
                     b.Navigation("Vehicle");
 
                     b.Navigation("WorkedBy");
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatch", b =>
+                {
+                    b.HasOne("Kimco.Domain.Sales.Quote", "Quote")
+                        .WithMany("Batches")
+                        .HasForeignKey("QuoteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Quote");
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatchLine", b =>
+                {
+                    b.HasOne("Kimco.Domain.Sales.QuoteLine", null)
+                        .WithMany()
+                        .HasForeignKey("QuoteLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Kimco.Domain.Sales.WorkBatch", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("WorkBatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatchMaterial", b =>
+                {
+                    b.HasOne("Kimco.Domain.Sales.WorkBatch", null)
+                        .WithMany("Materials")
+                        .HasForeignKey("WorkBatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Kimco.Domain.Users.RolePermission", b =>
@@ -1609,6 +1777,8 @@ namespace Kimco.Infrastructure.Data.Migrations
                 {
                     b.Navigation("Appointments");
 
+                    b.Navigation("Batches");
+
                     b.Navigation("Expenses");
 
                     b.Navigation("Invoices");
@@ -1630,6 +1800,13 @@ namespace Kimco.Infrastructure.Data.Migrations
             modelBuilder.Entity("Kimco.Domain.Sales.WheelRecord", b =>
                 {
                     b.Navigation("Photos");
+                });
+
+            modelBuilder.Entity("Kimco.Domain.Sales.WorkBatch", b =>
+                {
+                    b.Navigation("Lines");
+
+                    b.Navigation("Materials");
                 });
 
             modelBuilder.Entity("Kimco.Domain.Users.Role", b =>

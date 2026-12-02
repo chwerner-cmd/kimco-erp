@@ -59,6 +59,7 @@ import { EmptyState } from '../../shared/ui';
                   <td>
                     @if (q.stage && q.stage !== 'Closed') { <span class="badge" [class]="JS[q.stage].badge" [title]="ST[q.status].label">{{ JS[q.stage].label }}</span> }
                     @else { <span class="badge" [class]="ST[q.status].badge">{{ ST[q.status].label }}</span> }
+                    @if (q.batchCount) { <div class="xs muted mt-1" title="Entregas parciales registradas">{{ q.batchCount }} {{ q.batchCount === 1 ? 'avance' : 'avances' }}</div> }
                   </td>
                   <td class="num nowrap">{{ clp(q.total) }}</td>
                   <td class="hide-mobile">
@@ -117,22 +118,23 @@ export class QuotesList {
   protected clp = clp;
   protected formatDate = formatDate;
   protected relativeDay = relativeDay;
-  protected tabs: { label: string; value: QuoteStatus | null }[] = [
+  protected tabs: { label: string; value: QuoteStatus | 'Partial' | null }[] = [
     { label: 'Todas', value: null },
     { label: 'Borrador', value: 'Draft' },
     { label: 'Enviadas', value: 'Sent' },
     { label: 'Aprobadas', value: 'Approved' },
     { label: 'En curso', value: 'InProgress' },
+    { label: 'Con saldo OC', value: 'Partial' },
     { label: 'Completadas', value: 'Completed' },
     { label: 'Rechazadas', value: 'Rejected' },
     { label: 'Anuladas', value: 'Cancelled' },
   ];
 
   protected quotes = signal<QuoteListItem[]>([]);
-  protected counts = signal<Partial<Record<QuoteStatus, number>>>({});
+  protected counts = signal<Partial<Record<QuoteStatus | 'Partial', number>>>({});
   protected total = signal(0);
   protected loading = signal(true);
-  protected status = signal<QuoteStatus | null>(null);
+  protected status = signal<QuoteStatus | 'Partial' | null>(null);
   protected page = signal(1);
   protected pageSize = 25;
   private q = '';
@@ -146,7 +148,7 @@ export class QuotesList {
     });
     queueMicrotask(() => {
       const e = this.estado();
-      if (e && e in QUOTE_STATUS) this.status.set(e as QuoteStatus);
+      if (e && (e in QUOTE_STATUS || e === 'Partial')) this.status.set(e as QuoteStatus | 'Partial');
       this.load();
     });
   }
@@ -155,7 +157,7 @@ export class QuotesList {
     return Math.min(100, Math.round((q.wheelsDone / q.expectedWheels) * 100));
   }
 
-  protected setStatus(s: QuoteStatus | null) {
+  protected setStatus(s: QuoteStatus | 'Partial' | null) {
     this.status.set(s);
     this.page.set(1);
     this.load();
@@ -169,7 +171,8 @@ export class QuotesList {
   private load() {
     this.loading.set(true);
     this.api.summary().subscribe((c) => this.counts.set(c));
-    this.api.list({ q: this.q, status: this.status(), page: this.page(), pageSize: this.pageSize }).subscribe({
+    const st = this.status();
+    this.api.list({ q: this.q, status: st === 'Partial' ? null : st, partial: st === 'Partial' || undefined, page: this.page(), pageSize: this.pageSize }).subscribe({
       next: (r) => {
         this.quotes.set(r.items);
         this.total.set(r.total);

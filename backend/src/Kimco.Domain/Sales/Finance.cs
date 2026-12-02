@@ -20,6 +20,9 @@ public class Invoice : Entity
     public Guid? FileId { get; set; }
     public string? Notes { get; set; }
     public Guid CreatedById { get; set; }
+    /// <summary>The partial delivery this invoice bills, if any (one invoice per batch).</summary>
+    public Guid? WorkBatchId { get; set; }
+    public WorkBatch? WorkBatch { get; set; }
     public List<Payment> Payments { get; set; } = [];
 }
 
@@ -50,4 +53,48 @@ public class QuoteExpense
     /// <summary>Net unit cost.</summary>
     public decimal UnitCost { get; set; }
     public decimal Total { get; set; }
+}
+
+/// <summary>
+/// A partial delivery of a job ("avance"): the client's OC covers everything, but the tires arrive and are finished in
+/// batches. Each batch fixes what was done (quantities per quote line, same prices), can be delivered and invoiced on
+/// its own, and owns the wheels registered until it was closed (for the per-batch client report). The final workshop
+/// close (Quote.WorkDoneAt) still ends the job, possibly with a balance never executed.
+/// </summary>
+public class WorkBatch : Entity
+{
+    public Guid QuoteId { get; set; }
+    public Quote Quote { get; set; } = null!;
+    /// <summary>1, 2, 3… within the job.</summary>
+    public int Number { get; set; }
+    public DateTime DoneAt { get; set; }
+    public Guid DoneById { get; set; }
+    public string? Notes { get; set; }
+    /// <summary>Net, VAT and total of this batch at the quote's prices.</summary>
+    public decimal Subtotal { get; set; }
+    public decimal Tax { get; set; }
+    public decimal Total { get; set; }
+    /// <summary>Tires this batch represents (lines of wheel products), what may be handed back.</summary>
+    public int Wheels { get; set; }
+    public List<WorkBatchLine> Lines { get; set; } = [];
+    public List<WorkBatchMaterial> Materials { get; set; } = [];
+}
+
+public class WorkBatchLine
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkBatchId { get; set; }
+    public Guid QuoteLineId { get; set; }
+    public decimal Quantity { get; set; }
+    public decimal LineTotal { get; set; }
+}
+
+public class WorkBatchMaterial
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkBatchId { get; set; }
+    public int SortOrder { get; set; }
+    public string Description { get; set; } = "";
+    public decimal Quantity { get; set; }
+    public string? Unit { get; set; }
 }

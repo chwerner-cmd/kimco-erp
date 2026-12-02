@@ -30,6 +30,8 @@ public class WheelRecord : Entity
     public Guid WorkedById { get; set; }
     public User WorkedBy { get; set; } = null!;
     public List<StoredFile> Photos { get; set; } = [];
+    /// <summary>The partial delivery (avance) that closed this wheel; null while it is not in any batch yet.</summary>
+    public Guid? WorkBatchId { get; set; }
 }
 
 public enum MovementType

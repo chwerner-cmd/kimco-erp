@@ -25,6 +25,8 @@ export interface InvoiceForm {
   dueDate: string | null;
   notes: string | null;
   file: File | null;
+  /** The partial delivery (avance) this invoice bills. */
+  batchId?: string | null;
 }
 
 function invoiceForm(d: InvoiceForm): FormData {
@@ -35,6 +37,7 @@ function invoiceForm(d: InvoiceForm): FormData {
   if (d.dueDate) f.append('dueDate', d.dueDate);
   if (d.notes) f.append('notes', d.notes);
   if (d.file) f.append('file', d.file, d.file.name);
+  if (d.batchId) f.append('batchId', d.batchId);
   return f;
 }
 
@@ -85,11 +88,11 @@ export class VehiclesApi {
 export class QuotesApi {
   private http = inject(HttpClient);
 
-  list(q: { q?: string; status?: QuoteStatus | null; clientId?: string; open?: boolean; page?: number; pageSize?: number }) {
+  list(q: { q?: string; status?: QuoteStatus | null; clientId?: string; open?: boolean; partial?: boolean; page?: number; pageSize?: number }) {
     return this.http.get<PagedResult<QuoteListItem>>('/api/quotes', { params: params(q) });
   }
   summary() {
-    return this.http.get<Record<QuoteStatus, number>>('/api/quotes/summary');
+    return this.http.get<Record<QuoteStatus | 'Partial', number>>('/api/quotes/summary');
   }
   get(id: string) {
     return this.http.get<QuoteDetail>(`/api/quotes/${id}`);
@@ -126,6 +129,16 @@ export class QuotesApi {
   }
   closeWork(id: string, body: CloseWork) {
     return this.http.post<void>(`/api/quotes/${id}/close-work`, body);
+  }
+  /** Partial delivery (avance): same body as the workshop close, quantities of this batch only. */
+  createBatch(id: string, body: CloseWork) {
+    return this.http.post<{ id: string; number: number }>(`/api/quotes/${id}/batches`, body);
+  }
+  updateBatch(batchId: string, body: CloseWork) {
+    return this.http.put<void>(`/api/batches/${batchId}`, body);
+  }
+  deleteBatch(batchId: string) {
+    return this.http.delete<void>(`/api/batches/${batchId}`);
   }
   reopenWork(id: string) {
     return this.http.delete<void>(`/api/quotes/${id}/close-work`);

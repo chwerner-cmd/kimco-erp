@@ -38,7 +38,7 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
     [HttpGet]
     [HasPermission(Permissions.QuotesView)]
     public async Task<PagedResult<QuoteListItemDto>> List(string? q, QuoteStatus? status, Guid? clientId, bool? open,
-        int page = 1, int pageSize = 25)
+        bool? partial, int page = 1, int pageSize = 25)
     {
         var query = db.Quotes.AsNoTracking().VisibleTo(User);
         if (!string.IsNullOrWhiteSpace(q))
@@ -53,6 +53,9 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
         if (status is not null) query = query.Where(x => x.Status == status);
         if (open == true) query = query.Where(x => x.Status == QuoteStatus.Approved || x.Status == QuoteStatus.InProgress);
         if (clientId is not null) query = query.Where(x => x.ClientId == clientId);
+        // OCs billed in partial deliveries that still have a balance to execute (no final close yet).
+        if (partial == true) query = query.Where(x => x.Batches.Any() && x.WorkDoneAt == null
+            && (x.Status == QuoteStatus.Approved || x.Status == QuoteStatus.InProgress));
 
         var total = await query.CountAsync();
         var items = await query.OrderByDescending(x => x.Number).Skip((page - 1) * pageSize).Take(pageSize).ToListItemsAsync();
@@ -61,11 +64,14 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
 
     [HttpGet("summary")]
     [HasPermission(Permissions.QuotesView)]
-    public async Task<Dictionary<QuoteStatus, int>> Summary()
+    public async Task<Dictionary<string, int>> Summary()
     {
-        var counts = await db.Quotes.AsNoTracking().VisibleTo(User).GroupBy(x => x.Status)
-            .Select(g => new { g.Key, Count = g.Count() }).ToListAsync();
-        return Enum.GetValues<QuoteStatus>().ToDictionary(s => s, s => counts.FirstOrDefault(c => c.Key == s)?.Count ?? 0);
+        var visible = db.Quotes.AsNoTracking().VisibleTo(User);
+        var counts = await visible.GroupBy(x => x.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync();
+        var result = Enum.GetValues<QuoteStatus>().ToDictionary(s => s.ToString(), s => counts.FirstOrDefault(c => c.Key == s)?.Count ?? 0);
+        result["Partial"] = await visible.CountAsync(x => x.Batches.Any() && x.WorkDoneAt == null
+            && (x.Status == QuoteStatus.Approved || x.Status == QuoteStatus.InProgress));
+        return result;
     }
 
     [HttpGet("{id:guid}")]
@@ -87,6 +93,7 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
         var (received, delivered, stage) = await db.JobStateAsync(q);
 
         var invoices = await FinanceController.InvoicesOf(db, signer, id);
+        var batches = await BatchesController.BatchesOf(db, id, q.Lines);
 
         AcceptanceDto? acceptance = null;
         if (q.Fulfillment is { } mode)
@@ -115,7 +122,8 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
                 l.UnitPrice, l.DiscountPercent, l.LineTotal, l.Wheels, l.FinalQuantity, l.FinalLineTotal)).ToList(),
             activities, followUps, appointments,
             stage, q.StatusReason, acceptance, received, delivered, workClose,
-            q.Expenses.OrderBy(x => x.SortOrder).Select(x => new ExpenseDto(x.Id, x.Concept, x.Quantity, x.UnitCost, x.Total)).ToList());
+            q.Expenses.OrderBy(x => x.SortOrder).Select(x => new ExpenseDto(x.Id, x.Concept, x.Quantity, x.UnitCost, x.Total)).ToList(),
+            batches);
     }
 
     private static readonly string[] DocTypes = ["Orden de compra", "SOLPED", "HES", "Contrato", "Otro"];
@@ -218,6 +226,8 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
             $"Total final: {Money(quote.FinalTotal ?? 0)}" + (diff == 0 ? " (igual a lo cotizado)" : $" ({(diff > 0 ? "+" : "−")}{Money(Math.Abs(diff ?? 0))} vs. cotizado)")
                 + (quote.Materials.Count > 0 ? $" · Materiales: {string.Join(", ", quote.Materials.Select(m => $"{m.Description} {m.Quantity:0.##} {m.Unit}".Trim()))}" : ""));
         await db.SaveChangesAsync();
+        // Billed in batches: the final close may be the last step (everything delivered and invoiced already).
+        await BatchesController.TryCompleteAsync(db, quote, User.GetUserId());
         return NoContent();
     }
 
@@ -230,7 +240,9 @@ public class QuotesController(KimcoDbContext db, FileStorage storage, FileUrlSig
         if (quote is null) return NotFound();
         if (quote.WorkDoneAt is null) return NoContent();
         if (!quote.Status.AcceptsWork()) return Problem(statusCode: 409, title: "El trabajo ya está facturado. Quita la factura para reabrirlo.");
-        if (await db.TireMovements.AnyAsync(m => m.QuoteId == id && SalesQueries.Outbound.Contains(m.Type)))
+        var delivered = await BatchesController.DeliveredAsync(db, id);
+        var batchWheels = await db.WorkBatches.Where(b => b.QuoteId == id).SumAsync(b => (int?)b.Wheels) ?? 0;
+        if (delivered > 0 && delivered > batchWheels)
             return Problem(statusCode: 409, title: "Ya hay neumáticos entregados. Corrige el cierre con «Editar cierre» en vez de reabrirlo.");
         quote.WorkDoneAt = null;
         quote.WorkDoneById = null;

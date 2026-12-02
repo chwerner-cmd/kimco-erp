@@ -29,6 +29,9 @@ public class KimcoDbContext(DbContextOptions<KimcoDbContext> options) : DbContex
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<QuoteExpense> QuoteExpenses => Set<QuoteExpense>();
+    public DbSet<WorkBatch> WorkBatches => Set<WorkBatch>();
+    public DbSet<WorkBatchLine> WorkBatchLines => Set<WorkBatchLine>();
+    public DbSet<WorkBatchMaterial> WorkBatchMaterials => Set<WorkBatchMaterial>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
@@ -241,6 +244,33 @@ public class KimcoDbContext(DbContextOptions<KimcoDbContext> options) : DbContex
             e.HasIndex(x => x.ClientId);
             e.HasOne(x => x.Quote).WithMany(q => q.Invoices).HasForeignKey(x => x.QuoteId).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Payments).WithOne(p => p.Invoice).HasForeignKey(p => p.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.WorkBatch).WithMany().HasForeignKey(x => x.WorkBatchId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<WorkBatch>(e =>
+        {
+            e.Property(x => x.Notes).HasMaxLength(4000);
+            e.Property(x => x.Subtotal).HasPrecision(18, 2);
+            e.Property(x => x.Tax).HasPrecision(18, 2);
+            e.Property(x => x.Total).HasPrecision(18, 2);
+            e.HasIndex(x => new { x.QuoteId, x.Number }).IsUnique();
+            e.HasOne(x => x.Quote).WithMany(q => q.Batches).HasForeignKey(x => x.QuoteId).OnDelete(DeleteBehavior.Restrict);
+            e.HasMany(x => x.Lines).WithOne().HasForeignKey(l => l.WorkBatchId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Materials).WithOne().HasForeignKey(m => m.WorkBatchId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<WorkBatchLine>(e =>
+        {
+            e.Property(x => x.Quantity).HasPrecision(18, 2);
+            e.Property(x => x.LineTotal).HasPrecision(18, 2);
+            e.HasOne<QuoteLine>().WithMany().HasForeignKey(x => x.QuoteLineId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<WorkBatchMaterial>(e =>
+        {
+            e.Property(x => x.Description).HasMaxLength(200).IsRequired();
+            e.Property(x => x.Quantity).HasPrecision(18, 2);
+            e.Property(x => x.Unit).HasMaxLength(20);
         });
 
         b.Entity<Payment>(e =>
@@ -274,6 +304,8 @@ public class KimcoDbContext(DbContextOptions<KimcoDbContext> options) : DbContex
             e.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.ClientSetNull);
             e.HasOne(x => x.WorkedBy).WithMany().HasForeignKey(x => x.WorkedById).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Photos).WithOne().HasForeignKey(f => f.WheelRecordId).OnDelete(DeleteBehavior.ClientSetNull);
+            e.HasOne<WorkBatch>().WithMany().HasForeignKey(x => x.WorkBatchId).OnDelete(DeleteBehavior.ClientSetNull);
+            e.HasIndex(x => x.WorkBatchId);
         });
 
         b.Entity<TireMovement>(e =>

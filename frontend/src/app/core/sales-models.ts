@@ -63,6 +63,8 @@ export interface QuoteListItem {
   invoiceNumber: string | null;
   nextAppointmentAt: string | null;
   stage: JobStage | null;
+  /** Partial deliveries (avances) closed so far. */
+  batchCount: number;
 }
 
 export interface QuoteLine {
@@ -148,6 +150,8 @@ export interface Invoice {
   fileName: string | null;
   notes: string | null;
   payments: Payment[];
+  batchId: string | null;
+  batchNumber: number | null;
 }
 
 export interface Expense {
@@ -175,6 +179,7 @@ export interface InvoiceListItem {
   clientName: string;
   lastPaymentAt: string | null;
   fileUrl: string | null;
+  batchNumber: number | null;
 }
 
 export interface PaymentsOverview {
@@ -228,6 +233,7 @@ export interface QuoteDetail {
   tiresDelivered: number;
   workClose: WorkClose | null;
   expenses: Expense[];
+  batches: WorkBatch[];
 }
 
 export interface SaveQuote {
@@ -265,6 +271,8 @@ export interface WheelRecord {
   workedAt: string;
   workedBy: UserRef;
   photos: Photo[];
+  /** The partial delivery (avance) that closed this wheel. */
+  batchId: string | null;
 }
 
 export interface SaveWheel {
@@ -326,6 +334,39 @@ export interface JobWork {
   lines: WorkLine[];
   workClose: { doneAt: string; doneBy: UserRef | null; notes: string | null; materials: QuoteMaterial[] } | null;
   materialNames: string[];
+  batches: FieldBatch[];
+}
+
+/** A partial delivery (avance): what was finished in one batch, at the OC's prices. */
+export interface WorkBatch {
+  id: string;
+  number: number;
+  doneAt: string;
+  doneBy: UserRef | null;
+  notes: string | null;
+  subtotal: number;
+  tax: number;
+  total: number;
+  /** Tires in this batch (what may be handed back). */
+  wheels: number;
+  /** Wheel records closed with this batch. */
+  wheelRecords: number;
+  lines: { quoteLineId: string; description: string; quantity: number; lineTotal: number }[];
+  materials: QuoteMaterial[];
+  invoiceId: string | null;
+  invoiceNumber: string | null;
+}
+
+/** A partial delivery as the field app sees it (quantities only). */
+export interface FieldBatch {
+  id: string;
+  number: number;
+  doneAt: string;
+  wheels: number;
+  notes: string | null;
+  lines: { quoteLineId: string; quantity: number }[];
+  materials: QuoteMaterial[];
+  invoiced: boolean;
 }
 
 export interface WorkLine {

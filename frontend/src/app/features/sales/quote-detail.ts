@@ -9,7 +9,7 @@ import {
   num, toDateInput,
 } from '../../core/sales-format';
 import {
-  AppointmentType, Expense, FulfillmentMode, Invoice, JobStage, JobWork, Movement, Payment, QuoteDetail, paymentMethodLabel, QuoteLine, QuoteMaterial, QuoteStatus, WheelRecord,
+  AppointmentType, Expense, FulfillmentMode, Invoice, WorkBatch, JobStage, JobWork, Movement, Payment, QuoteDetail, paymentMethodLabel, QuoteLine, QuoteMaterial, QuoteStatus, WheelRecord,
 } from '../../core/sales-models';
 import { ToastService } from '../../core/toast';
 import { Icon } from '../../shared/icon';
@@ -43,7 +43,7 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
           </div>
           <div class="actions">
             <a class="btn" [routerLink]="['/ventas/cotizaciones', q.id, 'imprimir']" target="_blank"><app-icon name="note" /> Imprimir / PDF</a>
-            @if (q.workClose) {
+            @if (q.workClose || q.batches.length) {
               <a class="btn" [routerLink]="['/ventas/cotizaciones', q.id, 'reporte']" target="_blank" title="Reporte final para el cliente: trabajos, ruedas y fotos"><app-icon name="check-circle" /> Reporte al cliente</a>
             }
             @if (editable() && can(P.QuotesManage)) {
@@ -107,7 +107,10 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                   }
                   @case ('InWorkshop') {
                     @if (can(P.FieldWork)) { <a class="btn" [routerLink]="['/terreno/trabajo', q.id]"><app-icon name="check-circle" /> Registrar ruedas</a> }
-                    @if (canCloseWork()) { <button class="btn btn-primary" (click)="openCloseWork()">Cerrar trabajo de taller</button> }
+                    @if (canCloseWork()) {
+                      <button class="btn" (click)="openBatch()" title="Cerrar lo terminado hasta ahora para entregarlo y facturarlo">Avance parcial</button>
+                      <button class="btn btn-primary" (click)="openCloseWork()">{{ q.batches.length ? 'Cierre final' : 'Cerrar trabajo de taller' }}</button>
+                    }
                   }
                   @case ('ReadyToDeliver') {
                     @if (q.acceptance?.fulfillment === 'DropOff') {
@@ -123,6 +126,24 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                 }
               </div>
             </div>
+            @if (partial(); as p) {
+              <div class="partial">
+                <div class="grow">
+                  <strong>Entregas parciales</strong>
+                  <span class="small muted"> · {{ p.count }} {{ p.count === 1 ? 'avance' : 'avances' }}@if (q.expectedWheels) { · {{ p.wheels }} de {{ q.expectedWheels }} neumáticos terminados } · {{ q.tiresDelivered }} entregados · facturado {{ clp(billing().invoiced) }} de {{ clp(q.total) }}</span>
+                  <div class="progress mt-1"><span [style.width.%]="p.pct"></span></div>
+                </div>
+                <div class="row wrap">
+                  @if (p.deliverable > 0 && can(P.FieldWork)) {
+                    <a class="btn btn-sm" [routerLink]="['/terreno/trabajo', q.id]"
+                      [queryParams]="{ tipo: q.acceptance?.fulfillment === 'DropOff' ? 'CollectedAtWorkshop' : 'DeliveredToClient', neumaticos: p.deliverable }">Entregar {{ p.deliverable }}</a>
+                  }
+                  @if (p.uninvoiced.length && can(P.QuotesApprove)) {
+                    <button class="btn btn-sm btn-primary" (click)="openInvoice(undefined, p.uninvoiced[0])">Facturar avance N° {{ p.uninvoiced[0].number }}</button>
+                  }
+                </div>
+              </div>
+            }
           </div>
         }
 
@@ -194,16 +215,55 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                   @if (q.terms) { <h3 class="mt-4">Condiciones</h3><p class="pre-line mt-1 muted">{{ q.terms }}</p> }
                 }
                 @case ('work') {
+                  @if (q.batches.length) {
+                    <div class="close-box">
+                      <div class="row wrap between">
+                        <h3>Avances parciales</h3>
+                        @if (isJob() && !q.workClose && canCloseWork()) {
+                          <button class="btn btn-sm" (click)="openBatch()"><app-icon name="plus" /> Registrar avance</button>
+                        }
+                      </div>
+                      <p class="small muted mt-1">La OC se ejecuta por partes: cada avance se entrega y factura por separado.
+                        @if (batchStats().unbatched) { Hay <strong>{{ batchStats().unbatched }}</strong> {{ batchStats().unbatched === 1 ? 'rueda registrada' : 'ruedas registradas' }} que aún no están en un avance. }</p>
+                      <div class="table-wrap mt-2">
+                        <table class="table">
+                          <thead><tr><th>Avance</th><th class="num">Neumáticos</th><th class="num">Total c/IVA</th><th>Factura</th><th></th></tr></thead>
+                          <tbody>
+                            @for (b of q.batches; track b.id) {
+                              <tr>
+                                <td><strong>N° {{ b.number }}</strong><div class="xs muted">{{ formatDate(b.doneAt) }}@if (b.doneBy) { · {{ b.doneBy.fullName }} }</div>
+                                  <div class="xs muted">@for (l of b.lines; track l.quoteLineId) { {{ num(l.quantity) }} × {{ l.description }}@if (!$last) { · } }</div></td>
+                                <td class="num">{{ b.wheels || '—' }}</td>
+                                <td class="num nowrap strong">{{ clp(b.total) }}</td>
+                                <td>@if (b.invoiceNumber) { <span class="badge badge-success">N° {{ b.invoiceNumber }}</span> }
+                                  @else if (can(P.QuotesApprove)) { <button class="btn btn-sm btn-ghost" (click)="openInvoice(undefined, b)">Facturar</button> }
+                                  @else { <span class="badge">Sin factura</span> }</td>
+                                <td class="num nowrap">
+                                  <a class="btn btn-sm btn-ghost" [routerLink]="['/ventas/cotizaciones', q.id, 'reporte']" [queryParams]="{ avance: b.number }" target="_blank" title="Informe de este avance para el cliente"><app-icon name="note" /></a>
+                                  @if (isJob() && canCloseWork() && !b.invoiceId) {
+                                    <button class="btn btn-sm btn-ghost" (click)="openBatch(b)" aria-label="Editar avance"><app-icon name="edit" /></button>
+                                    @if ($last && !q.workClose) { <button class="btn btn-sm btn-ghost" (click)="deleteBatch(b)" aria-label="Eliminar avance"><app-icon name="trash" /></button> }
+                                  }
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                          <tfoot><tr><td class="num">Avanzado</td><td class="num strong">{{ batchStats().wheels || '—' }}</td><td class="num strong">{{ clp(batchStats().total) }}</td><td colspan="2" class="small muted">de {{ clp(q.total) }} cotizado</td></tr></tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  }
                   <div class="close-box">
                     <div class="row wrap between">
-                      <h3>Cierre de taller</h3>
+                      <h3>{{ q.batches.length ? 'Cierre final de la OC' : 'Cierre de taller' }}</h3>
                       @if (isJob() && canCloseWork()) {
                         <div class="row">
                           @if (q.workClose) {
                             <button class="btn btn-sm" (click)="openCloseWork()"><app-icon name="edit" /> Editar cierre</button>
-                            @if (!q.tiresDelivered) { <button class="btn btn-sm btn-ghost" (click)="reopenWork()">Reabrir</button> }
+                            @if (!q.tiresDelivered || q.batches.length) { <button class="btn btn-sm btn-ghost" (click)="reopenWork()">Reabrir</button> }
                           } @else {
-                            <button class="btn btn-sm btn-primary" (click)="openCloseWork()">Cerrar trabajo de taller</button>
+                            @if (!q.batches.length) { <button class="btn btn-sm" (click)="openBatch()">Avance parcial</button> }
+                            <button class="btn btn-sm btn-primary" (click)="openCloseWork()">{{ q.batches.length ? 'Cierre final' : 'Cerrar trabajo de taller' }}</button>
                           }
                         </div>
                       }
@@ -238,7 +298,12 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                       }
                       @if (wc.notes) { <p class="pre-line small mt-2">{{ wc.notes }}</p> }
                     } @else {
-                      <p class="small muted mt-1">Cuando el taller termine, registra aquí las cantidades finales (pueden llegar más o menos neumáticos) y los materiales usados. Eso fija el total a facturar.</p>
+                      @if (q.batches.length) {
+                        <p class="small muted mt-1">Cuando el cliente no envíe más neumáticos (o se termine toda la OC), haz el cierre final con lo realmente ejecutado. Lo que no se hizo queda como saldo no ejecutado y el trabajo se completa al estar todo entregado y facturado.</p>
+                      } @else {
+                        <p class="small muted mt-1">Cuando el taller termine, registra aquí las cantidades finales (pueden llegar más o menos neumáticos) y los materiales usados. Eso fija el total a facturar.</p>
+                        <p class="small muted mt-1">¿El cliente envió solo una parte? Registra un <strong>avance parcial</strong> con lo terminado para entregarlo y facturarlo, y sigue con el resto.</p>
+                      }
                     }
                   </div>
                   @if (work(); as w) {
@@ -338,7 +403,7 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                       <div><span class="muted xs">Saldo por cobrar</span><strong [class.text-warning]="billing().balance > 0">{{ clp(billing().balance) }}</strong></div>
                       <div><span class="muted xs">Trabajo cerrado</span><strong class="small">{{ formatDate(q.completedAt) }}</strong></div>
                     </div>
-                    @if (billing().invoiced !== (q.workClose?.finalTotal ?? q.total)) {
+                    @if ((q.workClose || q.status === 'Completed') && billing().invoiced !== (q.workClose?.finalTotal ?? q.total)) {
                       <p class="small text-warning mt-2"><app-icon name="alert" [size]="14" /> Lo facturado difiere del total final del trabajo ({{ clp(q.workClose?.finalTotal ?? q.total) }}).</p>
                     }
                     @for (inv of q.invoices; track inv.id) {
@@ -346,6 +411,7 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                         <div class="inv-head">
                           <div class="grow">
                             <div class="row wrap"><strong>Factura N° {{ inv.number }}</strong>
+                              @if (inv.batchNumber) { <span class="badge badge-violet">Avance N° {{ inv.batchNumber }}</span> }
                               <span class="badge" [class]="IS[invStatus(inv)].badge">{{ IS[invStatus(inv)].label }}</span></div>
                             <div class="small muted">Emitida {{ formatDate(inv.date) }}@if (inv.dueDate) { · vence {{ formatDate(inv.dueDate) }} }</div>
                           </div>
@@ -387,8 +453,13 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                   } @else if (isJob()) {
                     <app-empty icon="note" title="Aún sin factura" [text]="q.stage === 'ToInvoice'
                         ? 'Emite la factura por el total final en tu sistema de facturación y adjunta el PDF aquí para cerrar el trabajo.'
-                        : 'La factura es el último paso: primero se cierra el trabajo de taller y se entregan los neumáticos.'">
+                        : batchStats().uninvoiced.length
+                          ? 'Factura cada avance parcial a medida que lo entregas. El trabajo se completa con el cierre final.'
+                          : 'La factura es el último paso: primero se cierra el trabajo de taller (o un avance parcial) y se entregan los neumáticos.'">
                       @if (can(P.QuotesApprove) && q.stage === 'ToInvoice') { <button class="btn btn-primary" (click)="openInvoice()">Adjuntar factura</button> }
+                      @else if (can(P.QuotesApprove) && batchStats().uninvoiced.length) {
+                        <button class="btn btn-primary" (click)="openInvoice(undefined, batchStats().uninvoiced[0])">Facturar avance N° {{ batchStats().uninvoiced[0].number }}</button>
+                      }
                     </app-empty>
                   } @else {
                     <app-empty icon="note" title="La factura se adjunta al trabajo aprobado" text="Primero aprueba la cotización." />
@@ -522,30 +593,35 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
       </div>
     </app-dialog>
 
-    <app-dialog [open]="closeOpen()" (closed)="closeOpen.set(false)" title="Cierre de taller" [width]="640"
-      subtitle="Cantidades realmente trabajadas y materiales usados. Con esto queda el total a facturar.">
+    <app-dialog [open]="closeOpen()" (closed)="closeOpen.set(false)" [width]="680"
+      [title]="closeMode() === 'batch' ? (batchEditing() ? 'Avance parcial N° ' + batchEditing()!.number : 'Avance parcial N° ' + ((q()?.batches?.length ?? 0) + 1)) : q()?.batches?.length ? 'Cierre final de la OC' : 'Cierre de taller'"
+      [subtitle]="closeMode() === 'batch' ? 'Lo terminado en este lote, a los precios de la OC. Esos neumáticos se pueden entregar y facturar; el resto sigue pendiente.'
+        : q()?.batches?.length ? 'Total realmente ejecutado de la OC (incluye los avances). Lo que no se hizo queda como saldo no ejecutado.'
+        : 'Cantidades realmente trabajadas y materiales usados. Con esto queda el total a facturar.'">
       @if (closeError()) { <div class="alert alert-danger mb">{{ closeError() }}</div> }
       @if (q(); as q) {
         <p class="small muted">Neumáticos recibidos: <strong>{{ q.tiresReceived }}</strong> · ruedas registradas: <strong>{{ q.wheelsDone }}</strong>@if (q.expectedWheels) { · cotizadas: <strong>{{ q.expectedWheels }}</strong> }</p>
         <div class="table-wrap mt-2">
           <table class="table">
-            <thead><tr><th>Línea</th><th class="num">Cotizado</th><th class="num" style="width: 110px">Final</th><th class="num">Total</th></tr></thead>
+            <thead><tr><th>Línea</th><th class="num">Cotizado</th>@if (q.batches.length) { <th class="num">{{ closeMode() === 'batch' ? 'Otros avances' : 'En avances' }}</th> }
+              <th class="num" style="width: 110px">{{ closeMode() === 'batch' ? 'Este avance' : 'Final' }}</th><th class="num">Total</th></tr></thead>
             <tbody>
               @for (l of q.lines; track l.id) {
                 <tr>
                   <td>{{ l.description }}</td>
                   <td class="num">{{ num(l.quantity) }}</td>
+                  @if (q.batches.length) { <td class="num muted">{{ num(batchedQty(l.id!)) }}</td> }
                   <td class="num"><input type="number" min="0" step="any" class="input input-sm num" [(ngModel)]="finalQty[l.id!]" [attr.aria-label]="'Cantidad final de ' + l.description" /></td>
                   <td class="num nowrap">{{ clp(lineFinal(l)) }}</td>
                 </tr>
               }
             </tbody>
             <tfoot>
-              <tr class="grand"><td colspan="3" class="num">Total final con IVA</td><td class="num">{{ clp(finalPreview()) }}</td></tr>
+              <tr class="grand"><td [attr.colspan]="q.batches.length ? 4 : 3" class="num">{{ closeMode() === 'batch' ? 'Total del avance con IVA' : 'Total final con IVA' }}</td><td class="num">{{ clp(finalPreview()) }}</td></tr>
             </tfoot>
           </table>
         </div>
-        @if (finalPreview() !== q.total) { <p class="xs muted num">Cotizado: {{ clp(q.total) }}</p> }
+        @if (closeMode() === 'final' && finalPreview() !== q.total) { <p class="xs muted num">Cotizado: {{ clp(q.total) }}@if (finalPreview() < q.total) { · saldo no ejecutado {{ clp(q.total - finalPreview()) }} }</p> }
 
         <span class="label mt-4">Materiales usados</span>
         @for (m of materials; track $index) {
@@ -566,15 +642,15 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
       }
       <div dialog-footer>
         <button class="btn" (click)="closeOpen.set(false)">Cancelar</button>
-        <button class="btn btn-primary" (click)="saveCloseWork()" [disabled]="busy()">{{ q()?.workClose ? 'Guardar cambios' : 'Cerrar trabajo' }}</button>
+        <button class="btn btn-primary" (click)="saveCloseWork()" [disabled]="busy()">{{ closeMode() === 'batch' ? (batchEditing() ? 'Guardar avance' : 'Registrar avance') : q()?.workClose ? 'Guardar cambios' : q()?.batches?.length ? 'Hacer cierre final' : 'Cerrar trabajo' }}</button>
       </div>
     </app-dialog>
 
     <app-dialog [open]="invoiceOpen()" (closed)="invoiceOpen.set(false)" [title]="invEditing() ? 'Factura N° ' + invEditing()!.number : 'Registrar factura'" [width]="500"
-      [subtitle]="invEditing() ? 'Corrige los datos de la factura.' : q()?.invoices?.length ? 'Factura adicional del trabajo (facturación parcial o complementaria).' : 'Ingresa la factura emitida en tu sistema de facturación. Al guardarla, el trabajo queda completado.'">
+      [subtitle]="invEditing() ? 'Corrige los datos de la factura.' : invBatch ? 'Factura de un avance parcial: el trabajo sigue en curso hasta el cierre final.' : q()?.invoices?.length ? 'Factura adicional del trabajo (facturación parcial o complementaria).' : 'Ingresa la factura emitida en tu sistema de facturación. Al guardarla, el trabajo queda completado.'">
       @if (invError()) { <div class="alert alert-danger mb">{{ invError() }}</div> }
       @if (q(); as q) {
-        @if (!q.invoices.length) {
+        @if (!q.invoices.length && !invBatch) {
         <ul class="checklist">
           <li class="ok"><app-icon name="check" [size]="14" /> Documento del cliente:
             {{ q.acceptance?.docType ? q.acceptance?.docType + ' N° ' + q.acceptance?.docNumber : 'no requerido' }}</li>
@@ -587,12 +663,23 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
         }
       }
       <div class="grid-2">
+        @if (q()?.batches?.length) {
+          <div class="field span-2">
+            <label for="inv-b">Avance que factura</label>
+            <select id="inv-b" class="input" [(ngModel)]="invBatch" (ngModelChange)="onInvoiceBatch($event)">
+              <option [ngValue]="null">{{ q()?.stage === 'ToInvoice' || q()?.status === 'Completed' ? 'Saldo / total del trabajo (sin avance)' : 'Sin avance' }}</option>
+              @for (b of q()!.batches; track b.id) {
+                @if (!b.invoiceId || b.id === invEditing()?.batchId) { <option [ngValue]="b.id">Avance N° {{ b.number }} · {{ clp(b.total) }}</option> }
+              }
+            </select>
+          </div>
+        }
         <div class="field"><label for="inv-n" class="required">N° factura</label><input id="inv-n" class="input" [(ngModel)]="invNumber" /></div>
         <div class="field"><label for="inv-d" class="required">Fecha de emisión</label><input id="inv-d" type="date" class="input" [(ngModel)]="invDate" /></div>
         <div class="field span-2">
           <label for="inv-a" class="required">Monto total facturado (con IVA)</label>
           <input id="inv-a" type="number" min="0" class="input" [(ngModel)]="invAmount" />
-          <span class="hint">Total final del trabajo: {{ clp(q()?.workClose?.finalTotal ?? q()?.total) }}@if (billing().invoiced && !invEditing()) { · ya facturado {{ clp(billing().invoiced) }} }</span>
+          <span class="hint">@if (batchOf(invBatch); as b) { Total del avance N° {{ b.number }}: {{ clp(b.total) }} · }Total final del trabajo: {{ clp(q()?.workClose?.finalTotal ?? q()?.total) }}@if (billing().invoiced && !invEditing()) { · ya facturado {{ clp(billing().invoiced) }} }</span>
         </div>
         <div class="field"><label for="inv-v">Vencimiento</label><input id="inv-v" type="date" class="input" [(ngModel)]="invDue" /></div>
         <div class="field"><label>&nbsp;</label>
@@ -607,7 +694,7 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
       </div>
       <div dialog-footer>
         <button class="btn" (click)="invoiceOpen.set(false)">Cancelar</button>
-        <button class="btn btn-primary" (click)="saveInvoice()" [disabled]="busy()">{{ invEditing() ? 'Guardar cambios' : q()?.invoices?.length ? 'Agregar factura' : 'Guardar y completar' }}</button>
+        <button class="btn btn-primary" (click)="saveInvoice()" [disabled]="busy()">{{ invEditing() ? 'Guardar cambios' : invBatch ? 'Registrar factura del avance' : q()?.invoices?.length ? 'Agregar factura' : 'Guardar y completar' }}</button>
       </div>
     </app-dialog>
 
@@ -667,6 +754,8 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
     .steps li.current .dot { background: var(--brand-600); color: #fff; }
     .next { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); }
     .next p { margin: 0; color: var(--text-2); }
+    .partial { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+    .partial .progress { max-width: 420px; }
     .close-box { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 18px; }
     tr.changed td { background: var(--warning-bg); }
     .materials { margin: 6px 0 0; padding-left: 18px; line-height: 1.8; }
@@ -781,6 +870,33 @@ export class QuoteDetailPage {
   protected accFile: File | null = null;
 
   protected closeOpen = signal(false);
+  /** The close dialog serves the final workshop close and the partial deliveries (avances). */
+  protected closeMode = signal<'final' | 'batch'>('final');
+  protected batchEditing = signal<WorkBatch | null>(null);
+  protected batchStats = computed(() => {
+    const q = this.q();
+    const b = q?.batches ?? [];
+    const wheels = b.reduce((s, x) => s + x.wheels, 0);
+    const total = b.reduce((s, x) => s + x.total, 0);
+    const delivered = q?.tiresDelivered ?? 0;
+    const held = q?.tiresWithKimco ?? 0;
+    return {
+      count: b.length, wheels, total,
+      uninvoiced: b.filter((x) => !x.invoiceId),
+      // Tires of closed batches not handed back yet (all held tires when the batches carry no wheel lines).
+      deliverable: Math.max(0, wheels ? Math.min(wheels - delivered, held) : held),
+      unbatched: Math.max(0, (q?.wheelsDone ?? 0) - b.reduce((s, x) => s + x.wheelRecords, 0)),
+      pct: q?.total ? Math.min(100, Math.round((total / q.total) * 100)) : 0,
+    };
+  });
+  /** Job running in batches and not finally closed yet. */
+  protected partial = computed(() => {
+    const q = this.q();
+    return q && q.batches.length && !q.workClose && this.isJob() ? this.batchStats() : null;
+  });
+  protected batchedQty = (lineId: string) => (this.q()?.batches ?? [])
+    .filter((b) => b.id !== this.batchEditing()?.id)
+    .reduce((s, b) => s + (b.lines.find((l) => l.quoteLineId === lineId)?.quantity ?? 0), 0);
   protected closeError = signal('');
   protected finalQty: Record<string, number> = {};
   protected materials: QuoteMaterial[] = [];
@@ -800,6 +916,8 @@ export class QuoteDetailPage {
   protected invDue = '';
   protected invAmount: number | null = null;
   protected invNotes = '';
+  protected invBatch: string | null = null;
+  protected batchOf = (id: string | null) => (id ? this.q()?.batches.find((b) => b.id === id) ?? null : null);
   protected invFile: File | null = null;
   protected removeTarget = signal<Invoice | null>(null);
   protected billing = computed(() => {
@@ -915,9 +1033,44 @@ export class QuoteDetailPage {
     });
   }
 
+  protected openBatch(b?: WorkBatch) {
+    const q = this.q();
+    if (!q) return;
+    this.closeMode.set('batch');
+    this.batchEditing.set(b ?? null);
+    // New batch: suggest the registered wheels not in a batch yet for the (single) wheel line; the rest starts at 0.
+    const wheelLines = q.lines.filter((l) => (l.wheels ?? 0) > 0);
+    const unbatched = this.batchStats().unbatched;
+    this.finalQty = {};
+    for (const l of q.lines) {
+      const perUnit = l.wheels && l.quantity ? l.wheels / l.quantity : 0;
+      const suggested = !b && wheelLines.length === 1 && l === wheelLines[0] && perUnit && unbatched
+        ? Math.round((unbatched / perUnit) * 100) / 100 : 0;
+      this.finalQty[l.id!] = b?.lines.find((x) => x.quoteLineId === l.id)?.quantity ?? suggested;
+    }
+    this.materials = (b?.materials ?? []).map((m) => ({ ...m }));
+    this.closeNotes = b?.notes ?? '';
+    this.closeError.set('');
+    this.productsApi.list().subscribe((ps) => this.materialSuggestions.set(ps.filter((p) => !p.countsWheels).map((p) => p.name)));
+    this.closeOpen.set(true);
+  }
+
+  protected deleteBatch(b: WorkBatch) {
+    if (!confirm(`¿Eliminar el avance parcial N° ${b.number}? Sus ruedas vuelven a quedar sin avance.`)) return;
+    this.api.deleteBatch(b.id).subscribe({
+      next: () => {
+        this.toast.success(`Avance N° ${b.number} eliminado.`);
+        this.reload();
+      },
+      error: (e) => this.toast.error(errorMessage(e)),
+    });
+  }
+
   protected openCloseWork() {
     const q = this.q();
     if (!q) return;
+    this.closeMode.set('final');
+    this.batchEditing.set(null);
     // Suggest the wheels actually registered for the (single) wheel line; everything else starts at the quoted quantity.
     const wheelLines = q.lines.filter((l) => (l.wheels ?? 0) > 0);
     this.finalQty = {};
@@ -925,13 +1078,28 @@ export class QuoteDetailPage {
       const perUnit = l.wheels && l.quantity ? l.wheels / l.quantity : 0;
       const suggested = wheelLines.length === 1 && l === wheelLines[0] && q.wheelsDone && perUnit
         ? Math.round((q.wheelsDone / perUnit) * 100) / 100 : l.quantity;
-      this.finalQty[l.id!] = l.finalQuantity ?? suggested;
+      // Billed in batches: lines without wheels start at what the batches already carried.
+      const fromBatches = q.batches.length && !(l.wheels ?? 0) ? this.batchedQty(l.id!) : null;
+      this.finalQty[l.id!] = l.finalQuantity ?? fromBatches ?? suggested;
     }
-    this.materials = (q.workClose?.materials ?? []).map((m) => ({ ...m }));
+    this.materials = q.workClose
+      ? q.workClose.materials.map((m) => ({ ...m }))
+      : this.mergedBatchMaterials();
     this.closeNotes = q.workClose?.notes ?? '';
     this.closeError.set('');
     this.productsApi.list().subscribe((ps) => this.materialSuggestions.set(ps.filter((p) => !p.countsWheels).map((p) => p.name)));
     this.closeOpen.set(true);
+  }
+
+  /** Materials of all batches added up (same description and unit), as the start of the final close. */
+  private mergedBatchMaterials(): QuoteMaterial[] {
+    const out: QuoteMaterial[] = [];
+    for (const m of (this.q()?.batches ?? []).flatMap((b) => b.materials)) {
+      const same = out.find((x) => x.description.trim().toLowerCase() === m.description.trim().toLowerCase() && (x.unit ?? '') === (m.unit ?? ''));
+      if (same) same.quantity = Math.round((Number(same.quantity) + Number(m.quantity)) * 100) / 100;
+      else out.push({ ...m });
+    }
+    return out;
   }
 
   protected lineFinal(l: QuoteLine) {
@@ -953,8 +1121,27 @@ export class QuoteDetailPage {
     if (lines.some((l) => !(l.finalQuantity >= 0))) return this.closeError.set('Revisa las cantidades finales.');
     const materials = this.materials.filter((m) => m.description.trim())
       .map((m) => ({ description: m.description.trim(), quantity: Number(m.quantity) || 0, unit: m.unit?.trim() || null }));
+    const body = { lines, materials, notes: this.closeNotes.trim() || null };
+    if (this.closeMode() === 'batch') {
+      if (!lines.some((l) => l.finalQuantity > 0)) return this.closeError.set('Indica qué se terminó en este avance (al menos una cantidad).');
+      const editing = this.batchEditing();
+      this.busy.set(true);
+      const done = (n: number) => {
+        this.busy.set(false);
+        this.closeOpen.set(false);
+        this.toast.success(editing ? `Avance N° ${n} actualizado.` : `Avance N° ${n} registrado: ya puedes entregar y facturar esos neumáticos.`);
+        this.reload();
+      };
+      const fail = (e: unknown) => {
+        this.busy.set(false);
+        this.closeError.set(errorMessage(e));
+      };
+      if (editing) this.api.updateBatch(editing.id, body).subscribe({ next: () => done(editing.number), error: fail });
+      else this.api.createBatch(this.id(), body).subscribe({ next: (r) => done(r.number), error: fail });
+      return;
+    }
     this.busy.set(true);
-    this.api.closeWork(this.id(), { lines, materials, notes: this.closeNotes.trim() || null }).subscribe({
+    this.api.closeWork(this.id(), body).subscribe({
       next: () => {
         this.busy.set(false);
         this.closeOpen.set(false);
@@ -1014,19 +1201,32 @@ export class QuoteDetailPage {
     });
   }
 
-  protected openInvoice(inv?: Invoice) {
+  protected openInvoice(inv?: Invoice, batch?: WorkBatch) {
     const q = this.q();
     if (!q) return;
     this.invEditing.set(inv ?? null);
+    // A new invoice while the job runs in batches bills the oldest batch without invoice.
+    const settle = q.stage === 'ToInvoice' || q.status === 'Completed';
+    this.invBatch = inv ? inv.batchId : batch?.id ?? (settle ? null : this.batchStats().uninvoiced[0]?.id ?? null);
     this.invNumber = inv?.number ?? '';
     this.invDate = toDateInput(inv?.date ?? new Date());
     this.invDue = toDateInput(inv?.dueDate ?? null);
     const remaining = (q.workClose?.finalTotal ?? q.total) - this.billing().invoiced;
-    this.invAmount = inv?.amount ?? (remaining > 0 ? remaining : null);
+    const b = q.batches.find((x) => x.id === this.invBatch);
+    this.invAmount = inv?.amount ?? b?.total ?? (remaining > 0 ? remaining : null);
     this.invNotes = inv?.notes ?? '';
     this.invFile = null;
     this.invError.set('');
     this.invoiceOpen.set(true);
+  }
+
+  protected onInvoiceBatch(id: string | null) {
+    if (this.invEditing()) return;
+    const q = this.q();
+    if (!q) return;
+    const b = q.batches.find((x) => x.id === id);
+    const remaining = (q.workClose?.finalTotal ?? q.total) - this.billing().invoiced;
+    this.invAmount = b?.total ?? (remaining > 0 ? remaining : null);
   }
 
   protected setDue(days: number) {
@@ -1044,7 +1244,7 @@ export class QuoteDetailPage {
     if (!this.invFile && !editing?.fileUrl) return this.invError.set('Adjunta el PDF de la factura electrónica.');
     const data = {
       number: this.invNumber.trim(), date: this.invDate, amount: this.invAmount, dueDate: this.invDue || null,
-      notes: this.invNotes.trim() || null, file: this.invFile,
+      notes: this.invNotes.trim() || null, file: this.invFile, batchId: this.invBatch,
     };
     const first = !this.q()?.invoices.length;
     this.busy.set(true);
@@ -1052,7 +1252,7 @@ export class QuoteDetailPage {
       next: () => {
         this.busy.set(false);
         this.invoiceOpen.set(false);
-        this.toast.success(editing ? 'Factura actualizada.' : first ? 'Factura registrada. Trabajo completado.' : 'Factura agregada.');
+        this.toast.success(editing ? 'Factura actualizada.' : data.batchId ? 'Factura del avance registrada.' : first ? 'Factura registrada. Trabajo completado.' : 'Factura agregada.');
         this.tab.set('invoice');
         this.reload();
       },

@@ -51,6 +51,7 @@ public static class SalesQueries
                     null),
                 x.Fulfillment,
                 WorkDone = x.WorkDoneAt != null,
+                BatchCount = x.Batches.Count(),
                 Received = x.Movements.Any(m => inbound.Contains(m.Type) || m.Type == MovementType.WorkOnSite) || x.Wheels.Any(),
                 WithKimco = x.Movements.Sum(m => inbound.Contains(m.Type) ? m.TireCount : outbound.Contains(m.Type) ? -m.TireCount : 0),
             })
@@ -59,6 +60,7 @@ public static class SalesQueries
         {
             Code = QuoteCode(r.Item.Number),
             Stage = JobStages.Of(r.Item.Status, r.Fulfillment, r.Received, r.WorkDone, r.WithKimco),
+            BatchCount = r.BatchCount,
         }).ToList();
     }
 
@@ -102,7 +104,7 @@ public static class SalesQueries
     public static WheelRecordDto ToDto(this WheelRecord w, FileUrlSigner signer) => new(
         w.Id, w.QuoteId, w.VehicleId, w.Plate, w.Position, w.TireBrand, w.TireSize, w.Serial, w.ProductId, w.Product?.Name,
         w.ProductQuantity, w.Notes, w.WorkedAt, new UserRefDto(w.WorkedBy.Id, w.WorkedBy.FullName),
-        w.Photos.OrderBy(p => p.CreatedAt).Select(p => p.ToDto(signer)).ToList());
+        w.Photos.OrderBy(p => p.CreatedAt).Select(p => p.ToDto(signer)).ToList(), w.WorkBatchId);
 
     public static MovementDto ToDto(this TireMovement m, FileUrlSigner signer) => new(
         m.Id, m.QuoteId, m.Type, m.OccurredAt, m.TireCount, m.Location, m.CounterpartName, m.CounterpartId, m.Notes,

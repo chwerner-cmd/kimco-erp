@@ -57,7 +57,16 @@ type Sheet = 'movement' | 'wheel' | 'close' | null;
             <a routerLink="/terreno" class="btn btn-block done-btn"><app-icon name="check" /> Volver al inicio</a>
           }
           @if (st === 'InWorkshop') {
-            <button class="btn btn-primary btn-lg btn-block close-btn" (click)="openClose()"><app-icon name="check-circle" /> Cerrar trabajo de taller</button>
+            @if (w.batches.length) {
+              <div class="batch-info">
+                <strong>{{ w.batches.length }} {{ w.batches.length === 1 ? 'avance parcial' : 'avances parciales' }}</strong>
+                <span>{{ batchWheels() }} neumáticos terminados · {{ deliverable() }} por entregar@if (unbatched()) { · {{ unbatched() }} {{ unbatched() === 1 ? 'rueda nueva' : 'ruedas nuevas' }} sin avance }</span>
+              </div>
+            }
+            <div class="close-pair">
+              <button class="btn btn-lg close-btn" (click)="openClose('batch')"><app-icon name="check" /> Avance parcial</button>
+              <button class="btn btn-primary btn-lg close-btn" (click)="openClose('final')"><app-icon name="check-circle" /> {{ w.batches.length ? 'Cierre final' : 'Cerrar trabajo' }}</button>
+            </div>
           } @else if (st === 'ReadyToDeliver' && w.workClose) {
             <button class="btn btn-block close-btn edit" (click)="openClose()"><app-icon name="edit" /> Editar cierre de taller</button>
           }
@@ -162,16 +171,21 @@ type Sheet = 'movement' | 'wheel' | 'close' | null;
 
     <!-- ===== Workshop close sheet ===== -->
     @if (sheet() === 'close' && w(); as w) {
-      <div class="sheet" role="dialog" aria-label="Cerrar trabajo de taller">
-        <div class="sheet-head"><button class="btn btn-ghost btn-icon" (click)="close()" aria-label="Cerrar"><app-icon name="x" /></button><h2>Cerrar trabajo de taller</h2></div>
+      <div class="sheet" role="dialog" [attr.aria-label]="closeTitle()">
+        <div class="sheet-head"><button class="btn btn-ghost btn-icon" (click)="close()" aria-label="Cerrar"><app-icon name="x" /></button><h2>{{ closeTitle() }}</h2></div>
         <div class="sheet-body">
           <p class="small muted">Ruedas registradas: <strong>{{ w.wheelsDone }}</strong>@if (w.expectedWheels) { · cotizadas: <strong>{{ w.expectedWheels }}</strong> } · con Kimco: <strong>{{ w.tiresWithKimco }}</strong></p>
 
-          <span class="label mt-2">Cantidades finales</span>
-          <p class="xs muted">Confirma lo que realmente se hizo; puede ser más o menos de lo cotizado.</p>
+          @if (closeMode() === 'batch') {
+            <span class="label mt-2">Terminado en este avance</span>
+            <p class="xs muted">Solo lo de este lote: esos neumáticos quedan listos para entregar y facturar. El resto de la OC sigue pendiente.</p>
+          } @else {
+            <span class="label mt-2">Cantidades finales</span>
+            <p class="xs muted">{{ w.batches.length ? 'Total realmente ejecutado de la OC, incluidos los avances. Lo que no llegó queda como saldo no ejecutado.' : 'Confirma lo que realmente se hizo; puede ser más o menos de lo cotizado.' }}</p>
+          }
           @for (l of w.lines; track l.id) {
             <div class="close-line">
-              <div class="grow"><strong>{{ l.description }}</strong><div class="xs muted">Cotizado: {{ num(l.quantity) }} {{ UNIT[l.unit].short }}</div></div>
+              <div class="grow"><strong>{{ l.description }}</strong><div class="xs muted">Cotizado: {{ num(l.quantity) }} {{ UNIT[l.unit].short }}@if (w.batches.length) { · en avances: {{ num(batchedQty(l.id)) }} }</div></div>
               <input type="number" inputmode="decimal" min="0" step="any" class="input lg qty" [(ngModel)]="finalQty[l.id]" [attr.aria-label]="'Cantidad final de ' + l.description" />
             </div>
           }
@@ -192,7 +206,7 @@ type Sheet = 'movement' | 'wheel' | 'close' | null;
           <textarea id="cw-notes" class="textarea" rows="3" [(ngModel)]="closeNotes" placeholder="Neumáticos con daño, ruedas no tratadas, faltantes…"></textarea>
         </div>
         <div class="sheet-foot">
-          <button class="btn btn-primary btn-lg" (click)="saveClose()" [disabled]="saving()">{{ saving() ? 'Guardando…' : w.workClose ? 'Guardar cambios' : 'Cerrar trabajo' }}</button>
+          <button class="btn btn-primary btn-lg" (click)="saveClose()" [disabled]="saving()">{{ saving() ? 'Guardando…' : closeMode() === 'batch' ? 'Registrar avance' : w.workClose ? 'Guardar cambios' : w.batches.length ? 'Hacer cierre final' : 'Cerrar trabajo' }}</button>
         </div>
       </div>
     }
@@ -328,6 +342,10 @@ type Sheet = 'movement' | 'wheel' | 'close' | null;
     .stepper input { width: 110px; height: 64px; text-align: center; font-size: 32px; font-weight: 700; border: 1px solid var(--border-strong); border-radius: 16px; }
     .close-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 52px; margin: 0 0 14px; border-radius: 14px; }
     .close-btn.edit { height: 44px; }
+    .close-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .close-pair .close-btn { padding: 0 8px; }
+    .batch-info { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; margin-bottom: 12px; border-radius: 12px; background: var(--brand-50); color: var(--text-2); font-size: 13px; }
+    .batch-info strong { color: var(--text); font-size: 14px; }
     .close-line { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
     .close-line .qty { width: 96px; text-align: center; font-size: 20px; font-weight: 700; }
     .mat-row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
@@ -433,7 +451,7 @@ export class FieldJob {
     this.mv = this.emptyMovement();
     const t = this.tipo();
     if (t && t in MOVEMENT_TYPE) this.mv.type = t as MovementType;
-    else if (w && w.tiresWithKimco > 0) this.mv.type = 'DeliveredToClient';
+    else if (w && w.tiresWithKimco > 0 && (w.workClose || this.deliverable() > 0)) this.mv.type = 'DeliveredToClient';
     else if (!this.movementTypes().includes(this.mv.type)) this.mv.type = 'ReceivedAtWorkshop';
     this.mv.appointmentId = this.cita() ?? null;
     const n = Number(this.neumaticos());
@@ -450,7 +468,8 @@ export class FieldJob {
   private suggestedCount(t: MovementType) {
     const w = this.w();
     if (!w) return 0;
-    return MOVEMENT_TYPE[t].direction === 'out' ? w.tiresWithKimco : w.expectedWheels || 0;
+    if (MOVEMENT_TYPE[t].direction === 'out') return !w.workClose && w.batches.length ? this.deliverable() : w.tiresWithKimco;
+    return w.expectedWheels || 0;
   }
 
   protected max0(n: number) {
@@ -627,10 +646,44 @@ export class FieldJob {
   protected finalQty: Record<string, number> = {};
   protected materials: QuoteMaterial[] = [];
   protected closeNotes = '';
+  /** Partial delivery (avance) or the final workshop close. */
+  protected closeMode = signal<'final' | 'batch'>('final');
+  protected closeTitle = computed(() => {
+    const w = this.w();
+    if (this.closeMode() === 'batch') return `Avance parcial N° ${(w?.batches.length ?? 0) + 1}`;
+    return w?.batches.length ? 'Cierre final de la OC' : 'Cerrar trabajo de taller';
+  });
+  protected batchWheels = computed(() => (this.w()?.batches ?? []).reduce((s, b) => s + b.wheels, 0));
+  /** Tires of the closed batches not handed back yet. */
+  protected deliverable = computed(() => {
+    const w = this.w();
+    if (!w) return 0;
+    const out = w.movements.filter((m) => MOVEMENT_TYPE[m.type].direction === 'out').reduce((s, m) => s + m.tireCount, 0);
+    const closed = this.batchWheels();
+    return Math.max(0, closed ? Math.min(closed - out, w.tiresWithKimco) : w.tiresWithKimco);
+  });
+  protected unbatched = computed(() => (this.w()?.wheels ?? []).filter((x) => !x.batchId).length);
+  protected batchedQty = (lineId: string) => (this.w()?.batches ?? [])
+    .reduce((s, b) => s + (b.lines.find((l) => l.quoteLineId === lineId)?.quantity ?? 0), 0);
 
-  protected openClose() {
+  protected openClose(mode: 'final' | 'batch' = 'final') {
     const w = this.w();
     if (!w) return;
+    this.closeMode.set(mode);
+    if (mode === 'batch') {
+      // The wheels registered since the last batch, for the (single) wheel line; the rest starts at 0.
+      const wheelLines = w.lines.filter((l) => l.wheels > 0);
+      this.finalQty = {};
+      for (const l of w.lines) {
+        const perUnit = l.wheels && l.quantity ? l.wheels / l.quantity : 0;
+        this.finalQty[l.id] = wheelLines.length === 1 && l === wheelLines[0] && perUnit && this.unbatched()
+          ? Math.round((this.unbatched() / perUnit) * 100) / 100 : 0;
+      }
+      this.materials = [];
+      this.closeNotes = '';
+      this.sheet.set('close');
+      return;
+    }
     // Same suggestion as the ERP: the single wheel line takes the wheels actually registered; the rest, the quoted quantity.
     const wheelLines = w.lines.filter((l) => l.wheels > 0);
     this.finalQty = {};
@@ -638,7 +691,8 @@ export class FieldJob {
       const perUnit = l.wheels && l.quantity ? l.wheels / l.quantity : 0;
       const suggested = wheelLines.length === 1 && l === wheelLines[0] && w.wheelsDone && perUnit
         ? Math.round((w.wheelsDone / perUnit) * 100) / 100 : l.quantity;
-      this.finalQty[l.id] = l.finalQuantity ?? suggested;
+      const fromBatches = w.batches.length && !l.wheels ? this.batchedQty(l.id) : null;
+      this.finalQty[l.id] = l.finalQuantity ?? fromBatches ?? suggested;
     }
     this.materials = (w.workClose?.materials ?? []).map((m) => ({ ...m }));
     this.closeNotes = w.workClose?.notes ?? '';
@@ -652,9 +706,27 @@ export class FieldJob {
     if (lines.some((l) => !(l.finalQuantity >= 0))) return this.toast.error('Revisa las cantidades finales.');
     const materials = this.materials.filter((m) => m.description.trim())
       .map((m) => ({ description: m.description.trim(), quantity: Number(m.quantity) || 0, unit: m.unit?.trim() || null }));
+    const body = { lines, materials, notes: this.closeNotes.trim() || null };
+    if (this.closeMode() === 'batch') {
+      if (!lines.some((l) => l.finalQuantity > 0)) return this.toast.error('Indica qué se terminó en este avance.');
+      this.saving.set(true);
+      this.quotes.createBatch(this.id(), body).subscribe({
+        next: (r) => {
+          this.saving.set(false);
+          this.sheet.set(null);
+          this.toast.success(`Avance N° ${r.number} registrado. Ya puedes entregar esos neumáticos.`);
+          this.load();
+        },
+        error: (e) => {
+          this.saving.set(false);
+          this.toast.error(errorMessage(e));
+        },
+      });
+      return;
+    }
     const editing = !!w.workClose;
     this.saving.set(true);
-    this.quotes.closeWork(this.id(), { lines, materials, notes: this.closeNotes.trim() || null }).subscribe({
+    this.quotes.closeWork(this.id(), body).subscribe({
       next: () => {
         this.saving.set(false);
         this.sheet.set(null);

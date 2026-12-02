@@ -66,7 +66,7 @@ type Filter = 'pending' | 'paid' | 'all';
               @for (i of data()?.invoices ?? []; track i.id) {
                 <tr>
                   <td>
-                    <div class="row wrap"><strong class="nowrap">N° {{ i.number }}</strong><span class="badge" [class]="IS[i.status].badge">{{ IS[i.status].label }}</span></div>
+                    <div class="row wrap"><strong class="nowrap">N° {{ i.number }}</strong><span class="badge" [class]="IS[i.status].badge">{{ IS[i.status].label }}</span>@if (i.batchNumber) { <span class="badge badge-violet">Avance {{ i.batchNumber }}</span> }</div>
                     <div class="secondary">{{ formatDate(i.date) }} · <a [routerLink]="['/ventas/cotizaciones', i.quoteId]" [queryParams]="{ tab: 'invoice' }">{{ i.quoteCode }}</a>
                       @if (i.fileUrl) { · <a [href]="i.fileUrl" target="_blank" rel="noopener">PDF</a> }</div>
                   </td>

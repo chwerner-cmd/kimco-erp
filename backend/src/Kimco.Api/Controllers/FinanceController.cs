@@ -30,11 +30,22 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
     [HasPermission(Permissions.QuotesApprove)]
     [RequestSizeLimit(FileStorage.MaxBytes + 1024 * 1024)]
     public async Task<IActionResult> AddInvoice(Guid id, [FromForm] string number, [FromForm] DateTime date, [FromForm] decimal amount,
-        [FromForm] DateTime? dueDate, [FromForm] string? notes, IFormFile? file)
+        [FromForm] DateTime? dueDate, [FromForm] string? notes, IFormFile? file, [FromForm] Guid? batchId)
     {
         var quote = await db.Quotes.VisibleTo(User).FirstOrDefaultAsync(x => x.Id == id);
         if (quote is null) return NotFound();
-        if (quote.Status != QuoteStatus.Completed)
+        WorkBatch? batch = null;
+        if (batchId is { } bid)
+        {
+            // Billing a partial delivery: allowed while the job is in progress; it doesn't close the job.
+            if (quote.Status is not (QuoteStatus.Approved or QuoteStatus.InProgress or QuoteStatus.Completed))
+                return Problem(statusCode: 409, title: "Solo se puede facturar una cotización aprobada, en curso o completada.");
+            batch = await db.WorkBatches.FirstOrDefaultAsync(b => b.Id == bid && b.QuoteId == id);
+            if (batch is null) return Invalid("batchId", "El avance no pertenece a este trabajo.");
+            if (await db.Invoices.AnyAsync(i => i.WorkBatchId == bid))
+                return Invalid("batchId", $"El avance N° {batch.Number} ya tiene factura.");
+        }
+        else if (quote.Status != QuoteStatus.Completed)
         {
             if (quote.Status is not (QuoteStatus.Approved or QuoteStatus.InProgress))
                 return Problem(statusCode: 409, title: "Solo se puede facturar una cotización aprobada, en curso o completada.");
@@ -57,7 +68,18 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
         };
         Apply(invoice, number, date, amount, dueDate, notes);
         invoice.FileId = await SaveFile(file, quote.Id);
+        invoice.WorkBatchId = batch?.Id;
         db.Invoices.Add(invoice);
+
+        if (batch is not null)
+        {
+            db.LogQuoteActivity(quote, User.GetUserId(), $"Factura N° {invoice.Number} del avance N° {batch.Number}",
+                $"Monto facturado: {Money(invoice.Amount)} (avance {Money(batch.Total)})");
+            await db.SaveChangesAsync();
+            await SyncSummary(quote.Id);
+            await BatchesController.TryCompleteAsync(db, quote, User.GetUserId());
+            return NoContent();
+        }
 
         var first = quote.Status != QuoteStatus.Completed;
         quote.Status = QuoteStatus.Completed;
@@ -75,7 +97,7 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
     [HasPermission(Permissions.QuotesApprove)]
     [RequestSizeLimit(FileStorage.MaxBytes + 1024 * 1024)]
     public async Task<IActionResult> UpdateInvoice(Guid id, [FromForm] string number, [FromForm] DateTime date, [FromForm] decimal amount,
-        [FromForm] DateTime? dueDate, [FromForm] string? notes, IFormFile? file)
+        [FromForm] DateTime? dueDate, [FromForm] string? notes, IFormFile? file, [FromForm] Guid? batchId)
     {
         var invoice = await db.Invoices.Include(i => i.Quote).Include(i => i.Payments).FirstOrDefaultAsync(i => i.Id == id);
         if (invoice is null || !await db.Quotes.VisibleTo(User).AnyAsync(q => q.Id == invoice.QuoteId)) return NotFound();
@@ -87,6 +109,14 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
         if (Math.Round(amount, 0) < paid)
             return Invalid("amount", $"Ya se registraron pagos por {Money(paid)}; el monto no puede ser menor.");
 
+        if (batchId is { } bid && bid != invoice.WorkBatchId)
+        {
+            var batch = await db.WorkBatches.FirstOrDefaultAsync(b => b.Id == bid && b.QuoteId == invoice.QuoteId);
+            if (batch is null) return Invalid("batchId", "El avance no pertenece a este trabajo.");
+            if (await db.Invoices.AnyAsync(i => i.WorkBatchId == bid && i.Id != id))
+                return Invalid("batchId", $"El avance N° {batch.Number} ya tiene factura.");
+        }
+        invoice.WorkBatchId = batchId;
         Apply(invoice, number, date, amount, dueDate, notes);
         if (file is not null) invoice.FileId = await SaveFile(file, invoice.QuoteId);
         invoice.UpdatedAt = DateTime.UtcNow;
@@ -109,14 +139,17 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
         var quote = invoice.Quote;
         db.Invoices.Remove(invoice); // the PDF stays in Files for audit
         var last = !await db.Invoices.AnyAsync(i => i.QuoteId == quote.Id && i.Id != id);
-        if (last)
+        // Billed in batches, the job is complete only while the invoices cover the final amount.
+        var shortNow = !last && quote.Status == QuoteStatus.Completed && await db.WorkBatches.AnyAsync(b => b.QuoteId == quote.Id)
+            && (await db.Invoices.Where(i => i.QuoteId == quote.Id && i.Id != id).SumAsync(i => i.Amount)) < (quote.FinalTotal ?? quote.Total);
+        if (last || shortNow)
         {
             quote.CompletedAt = null;
             quote.Status = await db.WheelRecords.AnyAsync(w => w.QuoteId == quote.Id) || await db.TireMovements.AnyAsync(m => m.QuoteId == quote.Id)
                 ? QuoteStatus.InProgress
                 : QuoteStatus.Approved;
         }
-        db.LogQuoteActivity(quote, User.GetUserId(), last ? $"Factura N° {invoice.Number} quitada; trabajo reabierto" : $"Factura N° {invoice.Number} quitada");
+        db.LogQuoteActivity(quote, User.GetUserId(), last || shortNow ? $"Factura N° {invoice.Number} quitada; trabajo reabierto" : $"Factura N° {invoice.Number} quitada");
         await db.SaveChangesAsync();
         await SyncSummary(quote.Id);
         return NoContent();
@@ -136,6 +169,7 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
                 ClientName = i.Quote.Client.TradeName ?? i.Quote.Client.Name, i.FileId,
                 Paid = i.Payments.Sum(p => (decimal?)p.Amount) ?? 0,
                 LastPaymentAt = i.Payments.Max(p => (DateTime?)p.Date),
+                BatchNumber = i.WorkBatch == null ? (int?)null : i.WorkBatch.Number,
             })
             .ToListAsync();
 
@@ -145,7 +179,8 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
             var balance = r.Amount - r.Paid;
             var st = balance <= 0 ? "Paid" : r.DueDate is { } d && d.Date < today ? "Overdue" : r.Paid > 0 ? "Partial" : "Pending";
             return new InvoiceListItemDto(r.Id, r.Number, r.Date, r.DueDate, r.Amount, r.Paid, balance, st, r.QuoteId,
-                SalesQueries.QuoteCode(r.QuoteNumber), r.ClientId, r.ClientName, r.LastPaymentAt, r.FileId is { } f ? signer.Url(f) : null);
+                SalesQueries.QuoteCode(r.QuoteNumber), r.ClientId, r.ClientName, r.LastPaymentAt, r.FileId is { } f ? signer.Url(f) : null,
+                r.BatchNumber);
         }).ToList();
 
         var monthStart = new DateTime(today.Year, today.Month, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -219,6 +254,7 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
         var files = await db.Files.AsNoTracking().Where(f => fileIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.FileName);
         var userIds = invoices.SelectMany(i => i.Payments).Select(p => p.RegisteredById).Distinct().ToList();
         var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName);
+        var batches = await db.WorkBatches.AsNoTracking().Where(b => b.QuoteId == quoteId).ToDictionaryAsync(b => b.Id, b => b.Number);
 
         return invoices.Select(i =>
         {
@@ -227,7 +263,8 @@ public class FinanceController(KimcoDbContext db, FileStorage storage, FileUrlSi
                 i.FileId is { } f ? signer.Url(f) : null, i.FileId is { } g ? files.GetValueOrDefault(g) : null, i.Notes,
                 i.Payments.OrderBy(p => p.Date).ThenBy(p => p.CreatedAt).Select(p => new PaymentDto(p.Id, p.InvoiceId, p.Date, p.Amount,
                     p.Method, p.Reference, p.Notes,
-                    users.TryGetValue(p.RegisteredById, out var name) ? new UserRefDto(p.RegisteredById, name) : null)).ToList());
+                    users.TryGetValue(p.RegisteredById, out var name) ? new UserRefDto(p.RegisteredById, name) : null)).ToList(),
+                i.WorkBatchId, i.WorkBatchId is { } bid && batches.TryGetValue(bid, out var n) ? n : null);
         }).ToList();
     }
 

@@ -130,6 +130,8 @@ public class Quote : Entity
     public decimal? InvoiceAmount { get; set; }
     public Guid? InvoiceFileId { get; set; }
     public List<Invoice> Invoices { get; set; } = [];
+    /// <summary>Partial deliveries when the work is finished and billed in batches (see WorkBatch).</summary>
+    public List<WorkBatch> Batches { get; set; } = [];
 
     public List<QuoteLine> Lines { get; set; } = [];
     public List<WheelRecord> Wheels { get; set; } = [];

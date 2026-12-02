@@ -40,8 +40,8 @@ interface VehicleGroup {
             @if (company(); as c) { <div class="muted small contact">{{ contact(c) }}</div> }
           </div>
           <div class="doc">
-            <div class="doc-title">REPORTE DE TRABAJO</div>
-            <div class="doc-number">{{ q.code }}</div>
+            <div class="doc-title">{{ batch() ? 'INFORME DE AVANCE' : 'REPORTE DE TRABAJO' }}</div>
+            <div class="doc-number">{{ q.code }}@if (batch(); as b) { · Avance N° {{ b.number }} }</div>
             <div class="small">Fecha: {{ formatDate(reportDate()) }}</div>
           </div>
         </header>
@@ -65,20 +65,60 @@ interface VehicleGroup {
             <div class="label">Referencias</div>
             <div>Cotización {{ q.code }}</div>
             @if (q.acceptance?.docNumber) { <div>{{ q.acceptance!.docType }} N° {{ q.acceptance!.docNumber }}</div> }
-            @if (q.invoices.length) { <div>{{ q.invoices.length > 1 ? 'Facturas' : 'Factura' }} N° {{ invoiceNumbers() }}</div> }
+            @if (batch(); as b) {
+              @if (b.invoiceNumber) { <div>Factura N° {{ b.invoiceNumber }}</div> }
+            } @else if (q.invoices.length) { <div>{{ q.invoices.length > 1 ? 'Facturas' : 'Factura' }} N° {{ invoiceNumbers() }}</div> }
           </div>
         </section>
 
         @if (q.title) { <h2 class="title">{{ q.title }}</h2> }
 
         <section class="summary">
-          <div><span class="label">Ruedas trabajadas</span><strong>{{ d.w.wheelsDone }}</strong></div>
+          <div><span class="label">Ruedas trabajadas</span><strong>{{ batch() ? groups().reduce(sumWheels, 0) : d.w.wheelsDone }}</strong></div>
+          @if (batch(); as b) { <div><span class="label">Neumáticos del avance</span><strong>{{ b.wheels }}</strong></div> }
           @if (received()) { <div><span class="label">Neumáticos recibidos</span><strong>{{ received() }}</strong></div> }
           @if (delivered()) { <div><span class="label">Neumáticos devueltos</span><strong>{{ delivered() }}</strong></div> }
-          @if (q.workClose) { <div><span class="label">Término del trabajo</span><strong>{{ formatDate(q.workClose.doneAt) }}</strong></div> }
+          @if (batch(); as b) { <div><span class="label">Fecha del avance</span><strong>{{ formatDate(b.doneAt) }}</strong></div> }
+          @else if (q.workClose) { <div><span class="label">Término del trabajo</span><strong>{{ formatDate(q.workClose.doneAt) }}</strong></div> }
         </section>
 
-        <h3>Trabajos realizados</h3>
+        <h3>{{ batch() ? 'Trabajos de este avance' : 'Trabajos realizados' }}</h3>
+        @if (batch(); as b) {
+          <table class="lines">
+            <thead><tr><th class="c">#</th><th>Descripción</th><th class="r">Cantidad</th>@if (showPrices) { <th class="r">Total</th> }</tr></thead>
+            <tbody>
+              @for (l of b.lines; track l.quoteLineId; let i = $index) {
+                <tr>
+                  <td class="c">{{ i + 1 }}</td>
+                  <td>{{ l.description }}</td>
+                  <td class="r">{{ num(l.quantity) }} {{ unitOf(l.quoteLineId) }}</td>
+                  @if (showPrices) { <td class="r">{{ clp(l.lineTotal) }}</td> }
+                </tr>
+              }
+            </tbody>
+          </table>
+          @if (showPrices) {
+            <div class="totals">
+              <div><span>Subtotal neto</span><span>{{ clp(b.subtotal) }}</span></div>
+              <div><span>IVA {{ q.taxRate * 100 }}%</span><span>{{ clp(b.tax) }}</span></div>
+              <div class="grand"><span>Total avance</span><span>{{ clp(b.total) }}</span></div>
+            </div>
+          }
+          @if (b.materials.length) {
+            <h3>Materiales utilizados</h3>
+            <table class="lines">
+              <thead><tr><th>Material</th><th class="r">Cantidad</th></tr></thead>
+              <tbody>
+                @for (m of b.materials; track $index) {
+                  <tr><td>{{ m.description }}</td><td class="r">{{ num(m.quantity) }} {{ m.unit }}</td></tr>
+                }
+              </tbody>
+            </table>
+          }
+          @if (showNotes && b.notes) {
+            <section class="block"><div class="label">Observaciones del taller</div><p>{{ b.notes }}</p></section>
+          }
+        } @else {
         <table class="lines">
           <thead><tr><th class="c">#</th><th>Descripción</th><th class="r">Cantidad</th>@if (showPrices) { <th class="r">Total</th> }</tr></thead>
           <tbody>
@@ -114,6 +154,25 @@ interface VehicleGroup {
 
         @if (showNotes && q.workClose?.notes) {
           <section class="block"><div class="label">Observaciones del taller</div><p>{{ q.workClose!.notes }}</p></section>
+        }
+
+        @if (q.batches.length) {
+          <h3>Entregas parciales (avances)</h3>
+          <table class="lines">
+            <thead><tr><th class="c">N°</th><th>Fecha</th><th class="r">Neumáticos</th><th>Factura</th>@if (showPrices) { <th class="r">Total</th> }</tr></thead>
+            <tbody>
+              @for (b of q.batches; track b.id) {
+                <tr>
+                  <td class="c">{{ b.number }}</td>
+                  <td>{{ formatDate(b.doneAt) }}</td>
+                  <td class="r">{{ b.wheels }}</td>
+                  <td>{{ b.invoiceNumber ? 'N° ' + b.invoiceNumber : '—' }}</td>
+                  @if (showPrices) { <td class="r">{{ clp(b.total) }}</td> }
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
         }
 
         @if (groups().length) {
@@ -213,6 +272,8 @@ interface VehicleGroup {
 })
 export class QuoteReport {
   readonly id = input.required<string>();
+  /** ?avance=N: report of that partial delivery only. */
+  readonly avance = input<string | undefined>();
   private quotes = inject(QuotesApi);
   private work = inject(WorkApi);
   protected data = signal<{ q: QuoteDetail; w: JobWork } | null>(null);
@@ -231,17 +292,28 @@ export class QuoteReport {
 
   protected received = computed(() => this.sumMoves('in'));
   protected delivered = computed(() => this.sumMoves('out'));
+  protected batch = computed(() => {
+    const n = Number(this.avance());
+    return n ? this.data()?.q.batches.find((b) => b.number === n) ?? null : null;
+  });
   protected reportDate = computed(() => {
     const q = this.data()?.q;
-    return q?.completedAt ?? q?.workClose?.doneAt ?? new Date().toISOString();
+    return this.batch()?.doneAt ?? q?.completedAt ?? q?.workClose?.doneAt ?? new Date().toISOString();
   });
+  protected sumWheels = (s: number, g: VehicleGroup) => s + g.wheels.length;
+  protected unitOf(lineId: string) {
+    const l = this.data()?.q.lines.find((x) => x.id === lineId);
+    return l?.unit ? PRODUCT_UNIT[l.unit].short : '';
+  }
 
   /** Wheels grouped by vehicle plate, in the order they were worked. */
   protected groups = computed<VehicleGroup[]>(() => {
     const d = this.data();
     if (!d) return [];
     const map = new Map<string, VehicleGroup>();
-    for (const w of [...d.w.wheels].sort((a, b) => a.workedAt.localeCompare(b.workedAt))) {
+    const b = this.batch();
+    const wheels = b ? d.w.wheels.filter((w) => w.batchId === b.id) : d.w.wheels;
+    for (const w of [...wheels].sort((a, b) => a.workedAt.localeCompare(b.workedAt))) {
       const plate = w.plate || 'Sin patente';
       let g = map.get(plate);
       if (!g) {
@@ -257,7 +329,7 @@ export class QuoteReport {
   constructor() {
     effect(() => forkJoin({ q: this.quotes.get(this.id()), w: this.work.work(this.id()) }).subscribe((d) => {
       this.data.set(d);
-      document.title = `Reporte ${d.q.code} - ${d.q.client.tradeName || d.q.client.name}`;
+      document.title = `${this.avance() ? 'Avance ' + this.avance() + ' ' : 'Reporte '}${d.q.code} - ${d.q.client.tradeName || d.q.client.name}`;
     }));
   }
 
