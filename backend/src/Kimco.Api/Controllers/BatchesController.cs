@@ -104,6 +104,62 @@ public class BatchesController(KimcoDbContext db) : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Turns a final close that was done too early (the client will still send tires for the same OC) into batch N° 1:
+    /// its quantities, materials and notes move to the batch, the wheels are assigned to it, the deliveries already made
+    /// stay valid and the OC is open again for more batches. Only before any invoice and before any other batch.
+    /// </summary>
+    [HttpPost("quotes/{id:guid}/close-work/to-batch")]
+    public async Task<IActionResult> FromFinalClose(Guid id)
+    {
+        if (!CanClose()) return Forbid();
+        var quote = await db.Quotes.VisibleTo(User).Include(x => x.Lines).Include(x => x.Materials).FirstOrDefaultAsync(x => x.Id == id);
+        if (quote is null) return NotFound();
+        if (!quote.Status.AcceptsWork())
+            return Problem(statusCode: 409, title: "El trabajo ya está completado. Quita la factura antes de convertir el cierre.");
+        if (quote.WorkDoneAt is null)
+            return Problem(statusCode: 409, title: "El trabajo no tiene cierre final que convertir.");
+        if (await db.WorkBatches.AnyAsync(b => b.QuoteId == id))
+            return Problem(statusCode: 409, title: "El trabajo ya tiene avances. Usa «Reabrir» o corrige el cierre final.");
+        if (await db.Invoices.AnyAsync(i => i.QuoteId == id))
+            return Problem(statusCode: 409, title: "El trabajo ya tiene facturas. Quítalas antes de convertir el cierre en avance.");
+
+        var req = new CloseWorkRequest(
+            quote.Lines.Select(l => new CloseWorkLineRequest(l.Id, l.FinalQuantity ?? l.Quantity)).ToList(),
+            quote.Materials.OrderBy(m => m.SortOrder).Select(m => new CloseWorkMaterialRequest(m.Description, m.Quantity, m.Unit)).ToList(),
+            quote.WorkNotes);
+        if (Validate(quote, req) is { } invalid) return invalid;
+
+        var batch = new WorkBatch { QuoteId = id, Number = 1, DoneAt = quote.WorkDoneAt.Value, DoneById = quote.WorkDoneById ?? User.GetUserId() };
+        Apply(batch, quote, req);
+        var delivered = await DeliveredAsync(id);
+        if (batch.Wheels > 0 && delivered > batch.Wheels)
+            return Problem(statusCode: 409, title: $"Se entregaron {delivered} neumáticos pero el cierre suma {batch.Wheels}. Corrige el cierre antes de convertirlo.");
+        db.WorkBatches.Add(batch);
+
+        // The OC is open again: no final quantities, materials or notes until the real final close.
+        foreach (var l in quote.Lines)
+        {
+            l.FinalQuantity = null;
+            l.FinalLineTotal = null;
+        }
+        quote.FinalSubtotal = quote.FinalTax = quote.FinalTotal = null;
+        db.QuoteMaterials.RemoveRange(quote.Materials);
+        quote.Materials.Clear();
+        quote.WorkNotes = null;
+        quote.WorkDoneAt = null;
+        quote.WorkDoneById = null;
+        quote.Status = QuoteStatus.InProgress;
+        await db.SaveChangesAsync();
+        var assigned = await db.WheelRecords.Where(w => w.QuoteId == id && w.WorkBatchId == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.WorkBatchId, batch.Id));
+
+        db.LogQuoteActivity(quote, User.GetUserId(), "Cierre final convertido en avance parcial N° 1",
+            $"{Summary(batch, quote)} · {assigned} rueda{(assigned == 1 ? "" : "s")} · la OC queda abierta para más avances");
+        await db.SaveChangesAsync();
+        return Ok(new { batch.Id, batch.Number });
+    }
+
     // ---------- Shared rules (also used by quotes, work and finance) ----------
 
     /// <summary>The job's batches for the quote detail and (without prices) the field app.</summary>

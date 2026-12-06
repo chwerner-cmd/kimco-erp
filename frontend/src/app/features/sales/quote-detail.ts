@@ -261,6 +261,7 @@ type Tab = 'detail' | 'work' | 'schedule' | 'costs' | 'invoice' | 'followup';
                           @if (q.workClose) {
                             <button class="btn btn-sm" (click)="openCloseWork()"><app-icon name="edit" /> Editar cierre</button>
                             @if (!q.tiresDelivered || q.batches.length) { <button class="btn btn-sm btn-ghost" (click)="reopenWork()">Reabrir</button> }
+                            @if (!q.batches.length && !q.invoices.length) { <button class="btn btn-sm btn-ghost" (click)="closeToBatch()" title="El cliente enviará más neumáticos por esta OC: lo cerrado pasa a ser el avance N° 1 y la OC queda abierta">Convertir en avance</button> }
                           } @else {
                             @if (!q.batches.length) { <button class="btn btn-sm" (click)="openBatch()">Avance parcial</button> }
                             <button class="btn btn-sm btn-primary" (click)="openCloseWork()">{{ q.batches.length ? 'Cierre final' : 'Cerrar trabajo de taller' }}</button>
@@ -1173,6 +1174,18 @@ export class QuoteDetailPage {
     this.workApi.deleteWheel(w.id).subscribe({
       next: () => {
         this.toast.success('Rueda eliminada.');
+        this.reload();
+      },
+      error: (e) => this.toast.error(errorMessage(e)),
+    });
+  }
+
+  /** The final close was premature (more tires will come for this OC): it becomes batch N° 1. */
+  protected closeToBatch() {
+    if (!confirm('¿Convertir el cierre en avance parcial N° 1? Lo cerrado (cantidades, materiales y ruedas) pasa a ser el avance N° 1, las entregas hechas se mantienen y la OC queda abierta para registrar más avances y el cierre final.')) return;
+    this.api.closeToBatch(this.id()).subscribe({
+      next: () => {
+        this.toast.success('Cierre convertido en avance N° 1. Ya puedes facturarlo y seguir con la OC.');
         this.reload();
       },
       error: (e) => this.toast.error(errorMessage(e)),

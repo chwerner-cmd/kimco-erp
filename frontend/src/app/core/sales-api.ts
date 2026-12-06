@@ -134,6 +134,10 @@ export class QuotesApi {
   createBatch(id: string, body: CloseWork) {
     return this.http.post<{ id: string; number: number }>(`/api/quotes/${id}/batches`, body);
   }
+  /** Turns a premature final close into batch N° 1 (the OC stays open). */
+  closeToBatch(id: string) {
+    return this.http.post<{ id: string; number: number }>(`/api/quotes/${id}/close-work/to-batch`, {});
+  }
   updateBatch(batchId: string, body: CloseWork) {
     return this.http.put<void>(`/api/batches/${batchId}`, body);
   }
