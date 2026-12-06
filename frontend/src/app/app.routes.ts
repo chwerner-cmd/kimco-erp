@@ -145,6 +145,13 @@ export const routes: Routes = [
         data: { title: 'Operaciones / Agenda' },
       },
       {
+        path: 'operaciones/solicitudes-web',
+        loadComponent: () => import('./features/ops/web-bookings-page').then((m) => m.WebBookingsPage),
+        canActivate: [permissionGuard(Perm.ScheduleView)],
+        title: 'Solicitudes web · KIMCO',
+        data: { title: 'Operaciones / Solicitudes web' },
+      },
+      {
         path: 'finanzas/pagos',
         loadComponent: () => import('./features/finance/payments-page').then((m) => m.PaymentsPage),
         canActivate: [permissionGuard(Perm.PaymentsView)],

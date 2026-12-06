@@ -56,10 +56,16 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("public", ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(10) }));
+    // Website agenda: reading free slots is cheap but should not be scraped in a loop.
+    o.AddPolicy("public-read", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(10) }));
 });
 
 // ---------- Website contact form ----------
 builder.Services.Configure<WebLeadsOptions>(builder.Configuration.GetSection("WebLeads"));
+builder.Services.Configure<WebBookingOptions>(builder.Configuration.GetSection("WebBookings"));
+builder.Services.AddScoped<BookingAgenda>();
 var webForm = builder.Configuration.GetSection("WebLeads").Get<WebLeadsOptions>() ?? new WebLeadsOptions();
 
 builder.Services.AddCors(o =>
@@ -68,12 +74,12 @@ builder.Services.AddCors(o =>
     o.AddDefaultPolicy(p => p
         .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [])
         .AllowAnyHeader().AllowAnyMethod());
-    // The public website posting leads.
+    // The public website: contact form (POST leads) and agenda (GET free slots, POST bookings).
     o.AddPolicy(WebLeadsOptions.CorsPolicy, p =>
     {
         if (webForm.AllowedOrigins.Length > 0) p.WithOrigins(webForm.AllowedOrigins);
         else p.AllowAnyOrigin();
-        p.WithMethods("POST").WithHeaders("Content-Type", "X-Api-Key");
+        p.WithMethods("GET", "POST").WithHeaders("Content-Type", "X-Api-Key");
     });
 });
 

@@ -180,6 +180,7 @@ export class Shell {
         title: 'Operaciones',
         items: [
           { label: 'Agenda', icon: 'calendar', link: '/operaciones/agenda', perm: Perm.ScheduleView },
+          { label: 'Solicitudes web', icon: 'globe', link: '/operaciones/solicitudes-web', perm: Perm.ScheduleView },
           { label: 'App de terreno', icon: 'phone', link: '/terreno', perm: Perm.FieldWork },
         ],
       },

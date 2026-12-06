@@ -24,6 +24,7 @@ public class KimcoDbContext(DbContextOptions<KimcoDbContext> options) : DbContex
     public DbSet<WheelRecord> WheelRecords => Set<WheelRecord>();
     public DbSet<TireMovement> TireMovements => Set<TireMovement>();
     public DbSet<Appointment> Appointments => Set<Appointment>();
+    public DbSet<BookingRequest> BookingRequests => Set<BookingRequest>();
     public DbSet<StoredFile> Files => Set<StoredFile>();
     public DbSet<CompanyProfile> Company => Set<CompanyProfile>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
@@ -331,6 +332,30 @@ public class KimcoDbContext(DbContextOptions<KimcoDbContext> options) : DbContex
             e.HasOne(x => x.Client).WithMany().HasForeignKey(x => x.ClientId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Quote).WithMany(q => q.Appointments).HasForeignKey(x => x.QuoteId).OnDelete(DeleteBehavior.ClientSetNull);
             e.HasOne(x => x.AssignedTo).WithMany().HasForeignKey(x => x.AssignedToId).OnDelete(DeleteBehavior.ClientSetNull);
+        });
+
+        b.Entity<BookingRequest>(e =>
+        {
+            e.Property(x => x.Code).HasMaxLength(20).IsRequired();
+            e.HasIndex(x => x.Code).IsUnique();
+            e.Property(x => x.VehicleType).HasMaxLength(40).IsRequired();
+            e.Property(x => x.TireSize).HasMaxLength(60);
+            e.Property(x => x.Plate).HasMaxLength(20);
+            e.Property(x => x.PreferredWindow).HasMaxLength(20);
+            e.Property(x => x.FullName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Email).HasMaxLength(160);
+            e.Property(x => x.Phone).HasMaxLength(40).IsRequired();
+            e.Property(x => x.Company).HasMaxLength(160);
+            e.Property(x => x.CompanyTaxId).HasMaxLength(20);
+            e.Property(x => x.Commune).HasMaxLength(80);
+            e.Property(x => x.Notes).HasMaxLength(1000);
+            e.Property(x => x.SourceDetail).HasMaxLength(200);
+            e.Property(x => x.ReviewNote).HasMaxLength(500);
+            e.HasIndex(x => new { x.Status, x.RequestedStart });
+            e.HasOne(x => x.Lead).WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.ClientSetNull);
+            e.HasOne(x => x.Client).WithMany().HasForeignKey(x => x.ClientId).OnDelete(DeleteBehavior.ClientSetNull);
+            e.HasOne(x => x.Appointment).WithMany().HasForeignKey(x => x.AppointmentId).OnDelete(DeleteBehavior.ClientSetNull);
+            e.HasOne(x => x.ReviewedBy).WithMany().HasForeignKey(x => x.ReviewedById).OnDelete(DeleteBehavior.ClientSetNull);
         });
 
         b.Entity<StoredFile>(e =>
